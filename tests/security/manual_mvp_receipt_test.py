@@ -1,4 +1,4 @@
-"""MVP-007: CI receipts bind the reviewed repository files to the dispatcher."""
+"""MVP-007: CI receipts bind the reviewed repository files to the release on the server."""
 
 import importlib.util
 import json
@@ -20,7 +20,7 @@ def load(name, path):
 
 
 receipts = load("manual_mvp_receipt", "scripts/manual-mvp-receipt.py")
-dispatcher = receipts.dispatcher
+local = receipts.local
 
 COMMIT = "f" * 40
 BACKEND = "ghcr.io/pavelars/capital-tracker-backend@sha256:" + "b" * 64
@@ -48,39 +48,36 @@ class ReceiptAcceptance(unittest.TestCase):
             {**receipt, "resumeOrigin": None},
         ):
             with self.subTest(changed=changed):
-                self.assertRaises(dispatcher.Refusal, dispatcher.validate_receipt,
-                                  {"version": 1, "operation": "deploy", "commit": COMMIT, "runId": "77"}, changed)
+                self.assertRaises(local.Refusal, local.validate_receipt, changed)
         for old_identity in ({"commit": expected_origin["commit"]}, {"runId": expected_origin["ciRunId"]}):
-            changed = {**receipt, **old_identity}
-            request = {"version": 1, "operation": "deploy", "commit": changed["commit"], "runId": changed["runId"]}
-            with self.assertRaises(dispatcher.Refusal):
-                dispatcher.validate_receipt(request, changed)
+            with self.assertRaises(local.Refusal):
+                local.validate_receipt({**receipt, **old_identity})
 
-    def test_repository_receipt_is_accepted_by_an_identical_installation(self):
+    def test_repository_receipt_is_accepted_by_the_local_release_of_an_identical_checkout(self):
         with tempfile.TemporaryDirectory() as directory:
-            base = pathlib.Path(directory)
-            release, receipts_dir = base / "release", base / "receipts"
-            release.mkdir(mode=0o755)
+            base = pathlib.Path(directory).resolve()
+            checkout, receipts_dir = base / "checkout", base / "receipts"
             receipts_dir.mkdir(mode=0o755)
             for name, source in receipts.SOURCES.items():
-                target = release / dispatcher.FILES[name]
+                target = checkout / source
+                target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / source, target)
                 target.chmod(0o644)
             output = receipts_dir / "{}-77.json".format(COMMIT)
             self.assertEqual(receipts.main(["receipt", COMMIT, "77", "fresh", BACKEND, FRONTEND, POSTGRES, str(output)]), 0)
             output.chmod(0o600)
-            pins = json.loads((ROOT / receipts.SOURCES["pins"]).read_text())
             self.assertEqual(json.loads(output.read_text())["postgres"], POSTGRES)
             calls = []
             runtime = base / "runtime"
             runtime.mkdir(mode=0o755)
-            for name in dispatcher.RUNTIME_FILES:
+            for name in local.RUNTIME_FILES:
                 (runtime / name).write_text("synthetic")
                 (runtime / name).chmod(0o600)
-            config = dispatcher.Config(release, receipts_dir, base / "docker", os.getuid(), base, runtime)
-            request = {"version": 1, "operation": "deploy", "commit": COMMIT, "runId": "77"}
-            dispatcher.dispatch(request, config, lambda argv, env: calls.append(argv) or 0)
-            self.assertEqual(calls[0][-2:], [BACKEND, FRONTEND])
+            git = {"status": "", "rev-parse": COMMIT, "ls-remote": COMMIT + "\trefs/heads/main"}
+            config = local.Config(checkout, base / "docker", os.getuid(), base, runtime,
+                                  receipts_dir=receipts_dir, git=lambda config, *args: git[args[0]])
+            local.execute(["release", str(output)], config, lambda argv, env: calls.append(argv) or 0)
+            self.assertEqual(calls[1][-2:], [BACKEND, FRONTEND])
 
     def test_refuses_mutable_or_malformed_inputs(self):
         for arguments in (
@@ -91,7 +88,7 @@ class ReceiptAcceptance(unittest.TestCase):
             (COMMIT, "77", "fresh", BACKEND, BACKEND),
         ):
             with self.subTest(arguments=arguments):
-                self.assertRaises(dispatcher.Refusal, receipts.build_receipt, *arguments, POSTGRES)
+                self.assertRaises(local.Refusal, receipts.build_receipt, *arguments, POSTGRES)
 
 
     def test_bootstrap_receipt_requires_trusted_exact_fresh_inputs(self):
@@ -103,20 +100,20 @@ class ReceiptAcceptance(unittest.TestCase):
             path.chmod(0o600)
             self.assertEqual(receipts.validate_bootstrap_receipt(path, POSTGRES, COMMIT, owner_uid=os.getuid(), stop_at=base), receipt)
             for postgres in ("postgres@sha256:" + "d" * 64, POSTGRES[:-1] + "0"):
-                self.assertRaises(dispatcher.Refusal, receipts.validate_bootstrap_receipt, path, postgres, COMMIT, owner_uid=os.getuid(), stop_at=base)
+                self.assertRaises(local.Refusal, receipts.validate_bootstrap_receipt, path, postgres, COMMIT, owner_uid=os.getuid(), stop_at=base)
             path.chmod(0o666)
-            self.assertRaises(dispatcher.Refusal, receipts.validate_bootstrap_receipt, path, POSTGRES, COMMIT, owner_uid=os.getuid(), stop_at=base)
+            self.assertRaises(local.Refusal, receipts.validate_bootstrap_receipt, path, POSTGRES, COMMIT, owner_uid=os.getuid(), stop_at=base)
             path.chmod(0o600)
             link = base / "linked.json"
             link.symlink_to(path)
-            self.assertRaises(dispatcher.Refusal, receipts.validate_bootstrap_receipt, link, POSTGRES, COMMIT, owner_uid=os.getuid(), stop_at=base)
+            self.assertRaises(local.Refusal, receipts.validate_bootstrap_receipt, link, POSTGRES, COMMIT, owner_uid=os.getuid(), stop_at=base)
             for changes in ({"installation": "existing"}, {"commit": "invalid"}, {"commit": "0" * 40}, {"runId": "01"}, {"extra": True}, {"files": {**receipt["files"], "pins": "0" * 64}}):
                 path.write_text(json.dumps({**receipt, **changes}))
-                self.assertRaises(dispatcher.Refusal, receipts.validate_bootstrap_receipt, path, POSTGRES, COMMIT, owner_uid=os.getuid(), stop_at=base)
+                self.assertRaises(local.Refusal, receipts.validate_bootstrap_receipt, path, POSTGRES, COMMIT, owner_uid=os.getuid(), stop_at=base)
 
     def test_receipt_rejects_official_base_and_foreign_final_postgres(self):
         for postgres in ("postgres@sha256:" + "d" * 64, "ghcr.io/other/capital-tracker-postgres@sha256:" + "d" * 64):
-            self.assertRaises(dispatcher.Refusal, receipts.build_receipt, COMMIT, "77", "fresh", BACKEND, FRONTEND, postgres)
+            self.assertRaises(local.Refusal, receipts.build_receipt, COMMIT, "77", "fresh", BACKEND, FRONTEND, postgres)
 
 
 if __name__ == "__main__":

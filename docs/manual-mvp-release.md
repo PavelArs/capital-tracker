@@ -36,27 +36,81 @@ A dedicated restricted SSH identity with a root-owned fixed release dispatcher c
 reduce this capability without changing the stack or removing shared deploy rights.
 Do not expose an arbitrary shell/script/upload through that dispatcher.
 
-### Restricted release dispatcher (MVP-007)
+### Local release (root on the server)
 
-Retired from Actions (owner decisions 2026-11-19 and 2026-11-23, `docs/pull-release-agent.md`
-step 3). The deploy job no longer opens SSH and holds no server credential: every approved
-release goes to the pull agent, and the manual modes are `release` and `promote`. The
-installed dispatcher stays until its code is removed. Root can still run it on the server for
-the rare modes it served, with the same JSON request on standard input. For example, the
-read-only inventory:
+The pull agent (`docs/pull-release-agent.md`) releases every approved release of an
+`existing` installation. Root releases the rest on the server with
+`scripts/manual-mvp-local-release.py`: a new server (`fresh`), an interrupted installation
+(`resume-activation`, `resume-fresh`), a release while the agent cannot, and the read-only
+inventory. It replaced the SSH release dispatcher (MVP-007, owner decision 2026-12-02):
+nothing reaches the server from outside, and running the command as root is the approval.
+
+Run it as root from a clean checkout of the receipt's commit that only root can change,
+for example `/root/capital-tracker`:
 
 ```sh
-jq -cn --arg commit "$(git -C /root/capital-tracker rev-parse HEAD)" --arg runId 1 \
-  '{version: 1, operation: "inventory", commit: $commit, runId: $runId}' \
-  | /usr/local/libexec/capital-tracker/manual-mvp-dispatcher
+cd /root/capital-tracker
+git fetch origin && git checkout --detach COMMIT
+python3 -I scripts/manual-mvp-local-release.py inventory
+python3 -I scripts/manual-mvp-local-release.py preflight /root/capital-release/COMMIT-RUN.json
+python3 -I scripts/manual-mvp-local-release.py release /root/capital-release/COMMIT-RUN.json
 ```
 
-`preflight` and `deploy` take the commit and CI run of a receipt installed with `approve`,
-as below; that is how a promoted `fresh` receipt reaches a new server until the next step.
+The receipt is the `manual-mvp-release-receipt` artifact of the `cd.yml` run that promoted
+the images (a `promote` run, or any `release`). Unzip it on your computer, copy the JSON
+file to the server and keep it where only root can change it, for example mode 0600 in
+`/root/capital-release/`. `inventory` runs the checkout's read-only inventory.
+`preflight` runs only the runner's checks and changes nothing; `release` runs preflight,
+then deploy. Before the runner starts, the command checks that:
 
-**Owner cleanup in GitHub, once the first release after this change has succeeded.** No
-workflow reads these any more. Delete them wherever they are set, in the repository or in
-the `production` environment:
+- the receipt is well formed: pinned `ghcr.io/pavelars/capital-tracker-{backend,frontend,postgres}`
+  digests, a known installation and the hashes of the six server files;
+- the checkout is clean and at the receipt's commit, and main on GitHub is still at that
+  commit, again right before deploy, so an obsolete candidate is refused;
+- the checkout's runner, inventory, normalizer, Compose file, pins and resume helper match
+  the receipt's hashes, and they and their directories are root-owned and not group/world
+  writable;
+- the whole `/var/snap/docker/common/capital-tracker` managed tree (including
+  `.env.release`, `.backup-key`, `releases/` and `backups/`) is root-owned, free of
+  symlinks and not group/world writable. The only exceptions are the bootstrap-created
+  `.mfa-key` and `operator/` subtree, which may belong to the container user uid1000; they
+  remain symlink-free and not group/world writable. Host uid1000 can therefore read the
+  MFA key; that is an existing bootstrap property;
+- the registry configuration `/etc/capital-tracker/docker-config` is root-owned, holds no
+  `cli-plugins`, and names no plugin directory but the Snap one (below).
+
+The runner then runs from the checkout with a constructed environment and
+`DOCKER_CONFIG=/etc/capital-tracker/docker-config`, never root's general registry login.
+The clean PATH appends `/snap/docker/current/bin` for the native Snap client; on a Snap
+host the registry configuration names the exact standard `cliPluginsExtraDirs` path
+`/snap/docker/current/usr/libexec/docker/cli-plugins`, and the command verifies its
+root-managed `current` link, resolved plugin tree and native client. No global Docker
+override is installed. The pull agent makes most of these checks and runs the same runner
+from its own clone. The receipt's PostgreSQL image is the promoted derived-image digest; its
+official base digest and Dockerfile hash are separately reviewed source pins, not the
+final image identity.
+
+**Owner cleanup on the server, once this change is on main.** Nothing uses the old
+dispatcher, its SSH account or its installed copies any more. As root, as separate
+commands:
+
+```sh
+rm /etc/sudoers.d/capital-release
+userdel capital-release
+rm -r /var/lib/capital-release
+rm /usr/local/libexec/capital-tracker/manual-mvp-dispatcher
+rm -r /usr/local/libexec/capital-tracker/release
+```
+
+If `sshd_config` names `capital-release` in `AllowUsers` or `AllowGroups`, remove it there
+and reload sshd. `/root/capital-release/`, where root keeps its receipts, is a different
+directory: keep it. Keep `/usr/local/libexec/capital-tracker/deploy-agent` (the agent),
+`/etc/capital-tracker/docker-config` (the registry login of the agent and of this command)
+and `/etc/capital-tracker/release-receipts`: its `used/` copy of the interrupted
+installation's receipt is what a `resume-fresh` release checks.
+
+**Owner cleanup in GitHub**, if not done yet. No workflow reads these. Delete them wherever
+they are set, in the repository or in the `production` environment:
 
 - the secrets `DEPLOY_DISPATCH_SSH_KEY`, `DEPLOY_HOST` and `DEPLOY_KNOWN_HOSTS`;
 - the old `DEPLOY_SSH_KEY` and `DEPLOY_USER`, if they are still there: any workflow of the
@@ -65,51 +119,9 @@ the `production` environment:
   `MVP_PREFLIGHT_COMMIT`.
 
 Deleting a secret changes nothing on the server: leave the shared deploy account and the
-keys other services use as they are.
-
-On the server, the `capital-release` account, `/etc/sudoers.d/capital-release` and
-`/var/lib/capital-release` stay until the dispatcher's code is removed: the installer's
-`update`, the only way to refresh the local dispatcher, refuses without them. Once the
-GitHub secret is deleted, Actions holds no key for that account. The change that removes
-the dispatcher gives the commands to remove the account. Keep
-`/etc/capital-tracker/docker-config` in any case: the agent pulls images with it.
-
-The rest of this section describes the dispatcher as it was built, when Actions reached
-the server over SSH only as the Capital-only `capital-release` principal, which is not in
-the docker group, instead of the shared Docker-capable key. Its root-owned `authorized_keys` entry is
-`restrict,command="sudo -n /usr/local/libexec/capital-tracker/manual-mvp-dispatcher"`,
-and `/etc/sudoers.d/capital-release` allows exactly that dispatcher with no arguments.
-Shared deployment rights of other hosted services are unchanged.
-
-The dispatcher reads one JSON request of at most 4096 bytes:
-`{"version":1,"operation":"inventory|preflight|deploy","commit":"<40 hex>","runId":"<digits>"}`.
-Unknown or duplicate fields, trailing data and command-line arguments are refused.
-`inventory` runs the installed read-only inventory. `preflight`/`deploy` require the
-owner-approved receipt `/etc/capital-tracker/release-receipts/<commit>-<runId>.json`;
-image digests and installation mode come only from it. Before starting the runner it
-checks that the installed runner, inventory, normalizer, Compose and pin files match the
-receipt SHA256 values. PostgreSQL is the
-owner-approved promoted derived-image digest; its official base digest and Dockerfile
-hash are separately reviewed source pins, not the final image identity. The dispatcher
-also checks that application images are `ghcr.io/pavelars/capital-tracker-{backend,frontend}` digests.
-The receipt, installed files, their ancestors and the entire `/var/snap/docker/common/capital-tracker` managed tree
-(including `.env.release`, `.backup-key`, `releases/` and `backups/`) must be
-root-owned, free of symlinks and not group/world writable. The only exceptions are the
-bootstrap-created `.mfa-key` and `operator/` subtree, which may belong to the container
-user uid1000; they remain symlink-free and not group/world writable. Host uid1000 can
-therefore read the MFA key; that is an existing bootstrap property, not added here. The runner starts with a
-constructed environment and `DOCKER_CONFIG=/etc/capital-tracker/docker-config`, never
-root's general registry login; that directory must not contain `cli-plugins`. The clean
-PATH appends `/snap/docker/current/bin` for the native Snap client. On this Snap host,
-the installer sets the exact standard `cliPluginsExtraDirs` path
-`/snap/docker/current/usr/libexec/docker/cli-plugins`, preserving private registry auth.
-The dispatcher verifies its root-managed `current` link, resolved plugin tree and native
-client; arbitrary extra directories are refused. No global Docker override is installed.
-A deploy moves its receipt to `release-receipts/used/` before the runner starts, so
-each approval authorizes exactly one deploy attempt; a retry needs a new `approve`.
-Inventory now runs as root: it reports the fixed managed runtime and Docker view,
-including legacy setting names only if that managed directory contains `.env` (never
-values). Direct unmanaged inventory/runner use retains the `/opt/capital-tracker` default.
+keys other services use as they are. In GitHub, keep environment `production` with a
+required reviewer and a main-only deployment branch: its approval is what the agent
+releases. It holds no secret.
 
 Approved release (`deploy-on-approval`, default after 2026-10-04): every successful
 `CI` run for a push to main starts `Deploy Manual MVP` in `release` mode. The job
@@ -127,16 +139,13 @@ head asks for approval (`skip-obsolete-deploy-runs`).
 
 The agent does not update itself: when a release changes `scripts/deploy-agent.py` or
 `deploy/agent/`, run `scripts/deploy-agent-install.sh update` as root from that commit.
-The installed dispatcher's copies of the server files are only for local use (above);
-after a change to them, refresh them with `scripts/manual-mvp-dispatcher-install.sh update`
-before using it.
+Every other server file comes from the approved commit, for the agent and for the local
+release alike.
 
 Cache service removal (owner decision, 2026-10-28): no backend code read or wrote the
 Redis cache, so Compose, the pins, the receipt, the runner, the resume helper and the
-dispatcher no longer name it, and the backend no longer waits for it at startup. The
-first release after this change needs `update` as above, because the installed runner,
-Compose, pins, resume helper and dispatcher all differ from the reviewed receipt, and the
-updated dispatcher refuses receipts that still carry the retired `redis` field. The
+release checks no longer name it, and the backend no longer waits for it at startup.
+Receipts that still carry the retired `redis` field are refused. The
 release neither stops nor removes the old `capital_tracker_redis` container or its
 `redis_data` volume: Compose reports the container as an orphan. Keep
 `capital_tracker_redis` running until the first release without it has succeeded,
@@ -147,9 +156,8 @@ the volume holds no application data. The `REDIS_IMAGE` line in the server's `.e
 Interrupted first activation (production run 37001810387, 2026-10-02): migrations,
 owner and MFA succeeded, the frontend health check failed and both applications were
 stopped without activation metadata. Such a server is completed once with a
-`resume-activation` receipt: promote it, approve it with the installer and send the local
-dispatcher its preflight and deploy (the steps below); the agent releases only `existing`.
-It requires `operator/recovery.json`,
+`resume-activation` receipt: promote it and run the local release with it (above); the
+agent releases only `existing`. It requires `operator/recovery.json`,
 a provisioned owner and no `docker-compose.yml`, `.env.images` or
 `.release-managed-env`; it backs up, rehearses restore, migrates, starts the pair and
 activates without provisioning the owner again. Later releases use `existing`.
@@ -164,64 +172,50 @@ Release versions (`tag-release-versions`): every candidate-bound run names the v
 the commit SHA, before preflight. After a successful `release`, a separate job with only
 `contents: write` creates the Git tag of the same name on the commit, so the newest `v…`
 tag under GitHub → Tags is the release running on the server; failed releases create
-none, and neither does a deploy through the local dispatcher. The server still pins digests: the digests in the runtime
-`.env.images` match the GHCR version tag of that release.
+none, and neither does a local release. The server still pins digests: the digests in the
+runtime `.env.images` match the GHCR version tag of that release.
 
-Owner-installed receipts (version 1) still work for manual `preflight`/`deploy`:
-
+A new server, step by step (details in "Fresh server setup" below):
 
 1. After successful main-push CI for the exact current main commit, run `mode=promote`
-   on main with that `ci_run_id` and `installation=fresh` for the first installation.
-   It publishes the identical tested images and uploads `manual-mvp-release-receipt`.
-   The receipt records the CI run id, not the separate promotion workflow run id.
-2. Review that receipt and complete fresh bootstrap and dispatcher installation below.
-3. As root, run `scripts/manual-mvp-dispatcher-install.sh approve RECEIPT` from the
-   clean root-owned Git checkout of exactly that commit. It validates and installs one
-   private copy and warns when installed server files differ; re-run `install` first
-   for changed server files. Keep `.git`: a source archive alone cannot satisfy the
-   bootstrap/approval checkout identity checks.
-4. As root on the server, send the installed dispatcher the `inventory`, then the
-   `preflight` and `deploy` requests on standard input, with that commit and the CI run
-   id as `runId` (the example in "Restricted release dispatcher" above). Check that main is
-   still at that commit: unlike the deploy job, this local path does not refuse an
-   obsolete candidate. Preflight preserves approval; deploy consumes it before starting.
+   on main with that `ci_run_id` and `installation=fresh`. It publishes the identical
+   tested images and uploads `manual-mvp-release-receipt`. The receipt records the CI run
+   id, not the separate promotion workflow run id.
+2. As root on the server, set up the registry login (below), check out exactly that
+   commit in a root-owned Git checkout (keep `.git`: the checkout identity checks need it)
+   and save the receipt there as above.
+3. Run `scripts/manual-mvp-server-bootstrap.sh` with the receipt (below).
+4. Run `python3 -I scripts/manual-mvp-local-release.py release RECEIPT`. Keep main at the
+   candidate commit until it finishes: the command refuses an obsolete candidate.
+5. Install the pull agent (`docs/pull-release-agent.md`) for every later release.
 
-After fresh bootstrap, run the one-time operator setup as root from the reviewed
-Git checkout of the release commit:
+Registry login, once per server, as root:
 
 ```sh
-scripts/manual-mvp-dispatcher-install.sh install /path/to/capital-release.pub
+install -d -o root -g root -m 0700 /etc/capital-tracker /etc/capital-tracker/docker-config
+# Only on a Snap Docker host: the Compose plugin of the Snap, nothing else.
+printf '{"cliPluginsExtraDirs": ["/snap/docker/current/usr/libexec/docker/cli-plugins"]}\n' \
+  > /etc/capital-tracker/docker-config/config.json
+chmod 600 /etc/capital-tracker/docker-config/config.json
 # Registry read access for private GHCR packages (read:packages token only):
-install -d -o root -g root -m 0700 /etc/capital-tracker/docker-config
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/docker/current/bin \
 DOCKER_CONFIG=/etc/capital-tracker/docker-config docker login ghcr.io -u OWNER
-# Inspect any refused runtime paths before proceeding; never repair through symlinks.
 ```
 
-Private GHCR pull access remains an operator prerequisite: provision a protected
-personal access token (classic) with only `read:packages` and access to the three Capital image packages, log in
-interactively through the dedicated root Docker configuration, and never put it in
-a receipt, workflow request, shell argument or log. The data-only dispatcher cannot
-install credentials; it does not inherit an old CD token or root’s general login.
-Verify package access privately before deployment. This source change does not claim
-that the server already has that access. GitHub’s [Container registry authentication
+Private GHCR pull access is an operator prerequisite: provision a protected personal
+access token (classic) with only `read:packages` and access to the three Capital image
+packages, log in interactively through the dedicated root Docker configuration, and never
+put it in a receipt, workflow, shell argument or log. The release never uses root's
+general login. Verify package access privately before deployment. GitHub's [Container registry authentication
 documentation](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
-requires a classic token and the account’s package read permission for private pulls;
-no repository/write/delete scope is requested here.
+requires a classic token and the account's package read permission for private pulls;
+no repository/write/delete scope is requested here. `/opt/capital-tracker` was writable
+by the shared deploy user on 2026-09-27; it must become root-owned before a release uses
+it.
 
-Re-run `install` whenever a release changes a server file listed in the receipt;
-otherwise the dispatcher refuses the mismatch. The install step reports existing
-`AllowUsers`/`AllowGroups` rules and any runtime path that the dispatcher will refuse.
-In GitHub, keep environment `production` with a required reviewer and a main-only
-deployment branch: its approval is what the agent releases. It holds no secret. `install`
-still creates the `capital-release` SSH principal, which nothing uses since the deploy
-job stopped opening SSH; remove it with the owner cleanup above. `/opt/capital-tracker`
-was writable by the shared deploy user on 2026-09-27; it must become root-owned before
-preflight/deploy.
-
-Evidence: `pnpm test:security` (Python request/receipt/file/runtime/entry-point cases)
-and ENG-002 gates. Actions released through the dispatcher until the agent took over on
-2026-11-22 (`docs/pull-release-agent.md`).
+Evidence: `pnpm test:security` (`manual_mvp_local_release_test.py`: receipt, checkout,
+runtime, registry and entry-point cases) and ENG-002 gates. Actions released through the
+SSH dispatcher until the agent took over on 2026-11-22 (`docs/pull-release-agent.md`).
 
 ## Pipeline and trusted promotion
 
@@ -244,7 +238,7 @@ tags it `capital-tracker-postgres:acceptance`; it no longer builds `deploy/postg
 (gosu replaced by su-exec) or checks a build revision label, and the image scan covers the
 backend and frontend images only. The pin's `registryDigest`, Dockerfile hash and
 `originRevision` remain the reviewed identity of the interrupted first release's derived
-image, which the dispatcher and the resume helper still check. A release promotes the tested
+image, which the release checks and the resume helper still check. A release promotes the tested
 PostgreSQL image, so new receipts and fresh installations carry the official image; an existing
 installation keeps the PostgreSQL container it runs, since a release never changes
 infrastructure images. `resume-fresh` is retired: it would release that derived image, which CI
@@ -282,8 +276,7 @@ alone do not prove host compatibility.
 
 The bootstrap account argument is explicitly `root`: it owns the runtime directory,
 `.env.release`, `.backup-key` and owner-password file. Only `.mfa-key` and `operator/`
-belong to container uid1000. `capital-release` is the distinct restricted SSH principal,
-not the bootstrap/runtime owner. `POSTGRES_DIGEST` must be the receipt's promoted
+belong to container uid1000. `POSTGRES_DIGEST` must be the receipt's promoted
 `ghcr.io/pavelars/capital-tracker-postgres@sha256:…` reference, never the official base
 pin.
 
@@ -294,8 +287,8 @@ the inactive capital vhost, apex and other services. It tests Nginx before reloa
 failed configuration retains secrets for inspection and restores the prior target edge.
 First promote the successful exact candidate with `installation=fresh`. Privately
 review its receipt and place it under `/root/capital-release/` with root ownership,
-mode0600 and root-owned, non-writable, non-symlink ancestors. This is reviewed bootstrap
-metadata, not the final single-use deployment approval. The digest argument must
+mode0600 and root-owned, non-writable, non-symlink ancestors. Bootstrap only reads it;
+the local release afterwards deploys it. The digest argument must
 match this strict receipt: PostgreSQL uses `ghcr.io/pavelars/capital-tracker-postgres@sha256:…`.
 Receipt identity and every reviewed
 server source hash must match before bootstrap changes any server file. Fresh PostgreSQL18 mounts `/var/lib/postgresql`,
@@ -305,11 +298,10 @@ No in-place major upgrade of owner data or the PostgreSQL16 preview is authorize
 The owner login name is privately configured `OWNER_EMAIL` in `.env.release`; the default
 is `owner@capital.pavelars.ru`, which is only the application login identifier.
 
-After bootstrap, install the root-owned dispatcher/server files, then approve the
-same receipt through the installer’s `approve` operation. As root, send the installed
-dispatcher the inventory and preflight requests, then the deploy request, with the same
-commit and CI run (step 4 above). This order avoids requiring the runtime directory before
-bootstrap; bootstrap metadata alone does not authorize a dispatcher deployment.
+After bootstrap, run the local release with the same receipt from the same checkout
+(`python3 -I scripts/manual-mvp-local-release.py release RECEIPT`, step 4 above). This
+order avoids requiring the runtime directory before bootstrap; bootstrap alone deploys
+nothing.
 Fresh mode proves absence again; unexplained volumes prevent installation. It creates
 only its dedicated database/cache, observes the actual host-to-container socket peer using
 a loopback-only temporary probe, then sets exact proxy trust. It backs up the fresh DB,
