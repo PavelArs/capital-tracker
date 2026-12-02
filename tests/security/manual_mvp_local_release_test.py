@@ -10,7 +10,11 @@ import importlib.util
 import json
 import os
 import pathlib
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -47,8 +51,11 @@ class Server:
         self.receipts = self.root / "receipts"
         self.docker = self.root / "docker-config"
         self.runtime = self.root / "runtime"
-        for path in (self.checkout / "scripts", self.checkout / "deploy", self.receipts, self.runtime):
+        for path in (self.checkout / "scripts", self.checkout / "deploy", self.checkout / ".git", self.receipts,
+                     self.runtime):
             path.mkdir(mode=0o755, parents=True)
+        (self.checkout / ".git/config").write_text("[core]\n")
+        (self.checkout / ".git/config").chmod(0o644)
         for name in (*local.RUNTIME_FILES, ".env"):
             (self.runtime / name).write_text("synthetic")
             (self.runtime / name).chmod(0o600)
@@ -211,6 +218,35 @@ class LocalReleaseFlow(unittest.TestCase):
         self.assertRaises(local.Refusal, self.execute, "release", str(duplicate))
         self.assertEqual(self.calls, [])
 
+    def test_runs_no_git_in_a_repository_another_account_could_configure(self):
+        path = self.server.write_receipt(self.server.receipt())
+        git = self.server.checkout / ".git"
+        for target in (git / "config", git):
+            with self.subTest(target=target.name):
+                mode = target.stat().st_mode & 0o777
+                target.chmod(mode | 0o002)
+                try:
+                    self.assertRaises(local.Refusal, self.execute, "release", str(path))
+                finally:
+                    target.chmod(mode)
+        (git / "config").unlink()
+        (git / "config").symlink_to(self.server.root / "elsewhere")
+        self.assertRaises(local.Refusal, self.execute, "release", str(path))
+        self.assertEqual(self.server.git_calls, [])
+        self.assertEqual(self.calls, [])
+
+    def test_refuses_a_receipt_with_trailing_data_a_non_finite_number_or_too_large(self):
+        raw = json.dumps(self.server.receipt()).encode()
+        for name, content in (
+            ("trailing.json", raw + b"\n{}"),
+            ("nan.json", raw[:-1] + b', "extra": NaN}'),
+            ("large.json", raw[:-1] + b" " * (64 * 1024) + b"}"),
+        ):
+            with self.subTest(name=name):
+                path = self.server.write_receipt(None, raw=content, name=name)
+                self.assertRaises(local.Refusal, self.execute, "release", str(path))
+        self.assertEqual(self.calls, [])
+
     def test_refuses_a_checkout_file_that_differs_from_the_receipt(self):
         path = self.server.write_receipt(self.server.receipt())
         for name in local.FILES:
@@ -335,6 +371,124 @@ class LocalReleaseFlow(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
 
 
+class LocalReleaseWithRealGit(unittest.TestCase):
+    """The checkout checks against real git, with a local bare repository standing in for GitHub."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        base = pathlib.Path(self.directory.name).resolve()
+        self.checkout = base / "checkout"
+        self.origin = base / "origin.git"
+        environment = {"PATH": "/usr/bin:/bin", "HOME": str(base), "GIT_CONFIG_NOSYSTEM": "1"}
+        self.environment = environment
+        self.git("init", "-q", "-b", "main", str(self.checkout), cwd=base)
+        (self.checkout / "tracked").write_text("reviewed")
+        self.git("add", "tracked")
+        self.git("-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.invalid", "commit", "-qm", "one")
+        self.git("clone", "-q", "--bare", str(self.checkout), str(self.origin), cwd=base)
+        self.commit = self.git("rev-parse", "HEAD")
+        self.config = local.Config(self.checkout, owner_uid=os.getuid(), stop_at=base)
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def git(self, *args, cwd=None):
+        result = subprocess.run(["git"] + list(args), cwd=cwd or self.checkout, env=self.environment,
+                                capture_output=True, text=True, check=True)
+        return result.stdout.strip()
+
+    def check(self, commit=None):
+        with mock.patch.object(local, "REPOSITORY_URL", "file://" + str(self.origin)):
+            local.check_checkout(self.config, commit or self.commit)
+
+    def test_accepts_a_clean_checkout_of_main_and_ignores_untracked_files(self):
+        (self.checkout / "untracked").write_text("downloaded receipt")
+        self.check()
+
+    def test_refuses_local_changes_another_commit_and_a_moved_main(self):
+        (self.checkout / "tracked").write_text("changed")
+        self.assertRaisesRegex(local.Refusal, "local changes", self.check)
+        self.git("checkout", "-q", "--", "tracked")
+        self.assertRaisesRegex(local.Refusal, "not at the receipt commit", self.check, "b" * 40)
+        self.git("-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.invalid",
+                 "commit", "-q", "--allow-empty", "-m", "two")
+        self.git("push", "-q", str(self.origin), "HEAD:main")
+        self.git("checkout", "-q", "--detach", self.commit)
+        self.assertRaisesRegex(local.Refusal, "main has moved on", self.check)
+
+    def test_never_runs_the_file_system_monitor_a_repository_names(self):
+        sentinel = pathlib.Path(self.directory.name) / "fsmonitor-ran"
+        hook = pathlib.Path(self.directory.name) / "fsmonitor"
+        hook.write_text("#!/bin/sh\ntouch {}\n".format(sentinel))
+        hook.chmod(0o755)
+        self.git("config", "core.fsmonitor", str(hook))
+        self.check()
+        self.assertFalse(sentinel.exists())
+
+
+class LocalReleaseSignals(unittest.TestCase):
+    """Ctrl-C, a closed terminal or a stop must never cut the runner's rollback short."""
+
+    CHILD = '''
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("local", sys.argv[1])
+local = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(local)
+runner = local.Runner()
+runner.install()
+print("code", runner(["/bin/bash", sys.argv[2]], {"PATH": "/usr/bin:/bin"}), flush=True)
+try:
+    runner(["/bin/true"], {})
+    print("started again", flush=True)
+except local.Refusal as refusal:
+    print("refused:", refusal, flush=True)
+'''
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.base = pathlib.Path(self.directory.name)
+        self.started = self.base / "started"
+        self.finished = self.base / "rollback-finished"
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def start(self, script):
+        runner = self.base / "runner.sh"
+        runner.write_text(script.format(started=self.started, finished=self.finished))
+        process = subprocess.Popen([sys.executable, "-I", "-c", self.CHILD, str(SOURCE), str(runner)],
+                                   stdout=subprocess.PIPE, text=True, start_new_session=True)
+        for _ in range(100):
+            if self.started.exists():
+                break
+            time.sleep(0.05)
+        self.assertTrue(self.started.exists())
+        return process
+
+    def test_ctrl_c_lets_the_runner_finish_its_rollback(self):
+        process = self.start("trap 'sleep 1; echo done > {finished}' EXIT\ntouch {started}\nsleep 30\n")
+        # A terminal sends Ctrl-C to the whole foreground process group.
+        os.killpg(process.pid, signal.SIGINT)
+        output, _ = process.communicate(timeout=20)
+        self.assertTrue(self.finished.exists(), output)
+        self.assertNotIn("code 0", output)
+        self.assertIn("refused:", output)
+
+    def test_a_signal_to_the_command_alone_neither_stops_the_runner_nor_lets_another_start(self):
+        for number in (signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(signal=number.name):
+                for path in (self.started, self.finished):
+                    if path.exists():
+                        path.unlink()
+                process = self.start("touch {started}\nsleep 1\necho done > {finished}\n")
+                process.send_signal(number)
+                output, _ = process.communicate(timeout=20)
+                self.assertTrue(self.finished.exists(), output)
+                self.assertIn("code 0", output)
+                self.assertIn("refused:", output)
+                self.assertNotIn("started again", output)
+
+
 class LocalReleaseEntryPoint(unittest.TestCase):
     def test_accepts_only_its_three_operations(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -358,6 +512,10 @@ class ReceiptValidation(unittest.TestCase):
             with self.subTest(installation=installation):
                 receipt = receipt_with(installation=installation)
                 self.assertEqual(local.validate_receipt(receipt), receipt)
+        # Retired: promotion refuses it, but a receipt for it stays well defined.
+        resume = receipt_with(installation="resume-fresh", postgres=local.RESUME_POSTGRES,
+                              resumeOrigin=dict(local.RESUME_ORIGIN))
+        self.assertEqual(local.validate_receipt(resume), resume)
 
     def test_rejects_malformed_identity_or_an_unknown_installation(self):
         for changes in ({"commit": "A" * 40}, {"commit": "a" * 39}, {"runId": "0"}, {"runId": "01"},

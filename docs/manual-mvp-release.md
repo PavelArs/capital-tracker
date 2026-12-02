@@ -34,15 +34,17 @@ noninteractive sudo and no enabled capital vhost. Docker access remains host-roo
 equivalent; this is an explicit operational limitation, not least-privilege proof.
 A dedicated restricted SSH identity with a root-owned fixed release dispatcher can
 reduce this capability without changing the stack or removing shared deploy rights.
-Do not expose an arbitrary shell/script/upload through that dispatcher.
+Do not expose an arbitrary shell/script/upload through that dispatcher. (Historical: the
+pull agent and the local release below replaced the dispatcher.)
 
 ### Local release (root on the server)
 
 The pull agent (`docs/pull-release-agent.md`) releases every approved release of an
 `existing` installation. Root releases the rest on the server with
-`scripts/manual-mvp-local-release.py`: a new server (`fresh`), an interrupted installation
-(`resume-activation`, `resume-fresh`), a release while the agent cannot, and the read-only
-inventory. It replaced the SSH release dispatcher (MVP-007, owner decision 2026-12-02):
+`scripts/manual-mvp-local-release.py`: a new server (`fresh`), the interrupted activation
+(`resume-activation`), a release while the agent cannot, and the read-only inventory.
+`resume-fresh` is retired (below): promotion refuses it, and the command only keeps its
+checks. It replaced the SSH release dispatcher (MVP-007, owner decision 2026-12-02):
 nothing reaches the server from outside, and running the command as root is the approval.
 
 Run it as root from a clean checkout of the receipt's commit that only root can change,
@@ -55,6 +57,10 @@ python3 -I scripts/manual-mvp-local-release.py inventory
 python3 -I scripts/manual-mvp-local-release.py preflight /root/capital-release/COMMIT-RUN.json
 python3 -I scripts/manual-mvp-local-release.py release /root/capital-release/COMMIT-RUN.json
 ```
+
+Run `release` inside `tmux` (or `screen`), so that a dropped SSH connection cannot stop it
+halfway. Ctrl-C reaches the runner too, and its exit trap brings the previous pair back;
+the command waits for that, never kills the runner, and starts nothing after it.
 
 The receipt is the `manual-mvp-release-receipt` artifact of the `cd.yml` run that promoted
 the images (a `promote` run, or any `release`). Unzip it on your computer, copy the JSON
@@ -107,7 +113,7 @@ and reload sshd. `/root/capital-release/`, where root keeps its receipts, is a d
 directory: keep it. Keep `/usr/local/libexec/capital-tracker/deploy-agent` (the agent),
 `/etc/capital-tracker/docker-config` (the registry login of the agent and of this command)
 and `/etc/capital-tracker/release-receipts`: its `used/` copy of the interrupted
-installation's receipt is what a `resume-fresh` release checks.
+installation's receipt is what the retired `resume-fresh` checks read.
 
 **Owner cleanup in GitHub**, if not done yet. No workflow reads these. Delete them wherever
 they are set, in the repository or in the `production` environment:
@@ -192,12 +198,19 @@ A new server, step by step (details in "Fresh server setup" below):
 Registry login, once per server, as root:
 
 ```sh
-install -d -o root -g root -m 0700 /etc/capital-tracker /etc/capital-tracker/docker-config
-# Only on a Snap Docker host: the Compose plugin of the Snap, nothing else.
-printf '{"cliPluginsExtraDirs": ["/snap/docker/current/usr/libexec/docker/cli-plugins"]}\n' \
-  > /etc/capital-tracker/docker-config/config.json
-chmod 600 /etc/capital-tracker/docker-config/config.json
-# Registry read access for private GHCR packages (read:packages token only):
+install -d -o root -g root -m 0755 /etc/capital-tracker
+install -d -o root -g root -m 0700 /etc/capital-tracker/docker-config
+# Only on a Snap Docker host, and only while the file does not exist yet:
+# the Compose plugin of the Snap, nothing else.
+config=/etc/capital-tracker/docker-config/config.json
+[ -e "$config" ] || printf '{"cliPluginsExtraDirs": ["/snap/docker/current/usr/libexec/docker/cli-plugins"]}\n' > "$config"
+chmod 600 "$config"
+```
+
+Then log in for registry read access to the private GHCR packages (read:packages token
+only). The same command renews the token later; it keeps the file's other settings:
+
+```sh
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/docker/current/bin \
 DOCKER_CONFIG=/etc/capital-tracker/docker-config docker login ghcr.io -u OWNER
 ```

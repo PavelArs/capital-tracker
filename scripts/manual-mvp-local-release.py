@@ -2,9 +2,9 @@
 """Root's release command on the server (docs/manual-mvp-release.md, "Local release").
 
 The pull agent (docs/pull-release-agent.md) releases every approved release of an
-existing installation. Root runs this for the rest: a new server (`fresh`), an
-interrupted installation (`resume-activation`, `resume-fresh`), a release while the agent
-cannot, and the read-only inventory. It replaced the SSH release dispatcher (owner
+existing installation. Root runs this for the rest: a new server (`fresh`), the
+interrupted activation (`resume-activation`), a release while the agent cannot, and the
+read-only inventory. (`resume-fresh` is retired: promotion refuses it; its checks stay.) It replaced the SSH release dispatcher (owner
 decision 2026-12-02): nothing reaches the server from outside, and running this as root is
 the approval.
 
@@ -20,6 +20,7 @@ saved where only root can change it. Before the runner starts, this checks that:
 - this checkout's server files match the receipt's hashes and only root can change them;
 - only root can change the runtime directory and the registry configuration.
 The runner then runs from this checkout with the receipt's images and a clean environment.
+Run `release` inside tmux or screen; a signal to this command never kills the runner.
 """
 
 import hashlib
@@ -27,6 +28,7 @@ import json
 import os
 import pathlib
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -268,7 +270,9 @@ def check_trusted_file(path, owner_uid, stop_at=None, limit=MAX_TRUSTED_FILE_BYT
 def _git(config, *args):
     environment = {'PATH': SAFE_PATH, 'HOME': '/root', 'LANG': 'C.UTF-8', 'GIT_TERMINAL_PROMPT': '0'}
     try:
-        result = subprocess.run(['git', '-C', str(config.checkout_dir)] + list(args), env=environment,
+        # `git status` would run a file system monitor that the repository configuration names.
+        result = subprocess.run(['git', '-C', str(config.checkout_dir), '-c', 'core.fsmonitor=false'] + list(args),
+                                env=environment,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 check=False, timeout=GIT_TIMEOUT_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -302,8 +306,25 @@ def read_receipt(path, config):
     return validate_receipt(parse_json(content))
 
 
+def check_git_dir(config):
+    """Git runs what its repository configuration names, so only root may change that."""
+    git_dir = config.checkout_dir / '.git'
+    try:
+        info = os.lstat(str(git_dir))
+    except OSError as error:
+        raise Refusal('the checkout has no .git directory') from error
+    if not stat.S_ISDIR(info.st_mode):
+        raise Refusal('the checkout .git is not a directory')
+    try:
+        _check_owner_and_mode(info, config.owner_uid)
+    except Refusal as refusal:
+        raise Refusal('{}: {}'.format(git_dir, refusal))
+    check_trusted_file(git_dir / 'config', config.owner_uid, config.stop_at)
+
+
 def check_checkout(config, commit):
     """A clean checkout of the receipt's commit, which is still the head of main."""
+    check_git_dir(config)
     if config.git(config, 'status', '--porcelain', '--untracked-files=no'):
         raise Refusal('the checkout has local changes')
     if config.git(config, 'rev-parse', 'HEAD') != commit:
@@ -453,8 +474,33 @@ def execute(arguments, config, run):
     return run(*runner_command('deploy', receipt, config))
 
 
-def _run(argv, environment):
-    return subprocess.run(argv, env=environment, stdin=subprocess.DEVNULL, cwd='/', check=False).returncode
+class Runner:
+    """Runs the runner to its end; a signal to this command never kills it.
+
+    Ctrl-C reaches the runner from the terminal on its own, and the runner's exit trap rolls
+    back to the previous pair: killing it then would leave the application stopped. A
+    signal only stops this command from starting anything after the runner ends.
+    """
+
+    SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+    def __init__(self):
+        self.received = []
+
+    def install(self):
+        # A handler, not SIG_IGN: the runner must not inherit an ignored signal.
+        for number in self.SIGNALS:
+            signal.signal(number, self._remember)
+
+    def _remember(self, number, frame):
+        self.received.append(number)
+
+    def __call__(self, argv, environment):
+        if self.received:
+            raise Refusal('stopped by signal {}; nothing more was started'.format(self.received[0]))
+        process = subprocess.Popen(argv, env=environment, stdin=subprocess.DEVNULL, cwd='/')
+        code = process.wait()
+        return code if code >= 0 else 128 - code
 
 
 def main(argv=None):
@@ -462,7 +508,9 @@ def main(argv=None):
     try:
         if os.geteuid() != 0:
             raise Refusal('run as root on the server')
-        return execute(list(argv[1:]), Config(), _run)
+        runner = Runner()
+        runner.install()
+        return execute(list(argv[1:]), Config(), runner)
     except Refusal as refusal:
         print('refused: {}'.format(refusal), file=sys.stderr)
         return 2

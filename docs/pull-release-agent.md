@@ -35,8 +35,8 @@ The change landed in small steps:
    - Then (owner decision 2026-12-02, "install by hand"): the dispatcher, its installer
      and its SSH account are removed. Root runs what the agent does not do on the server
      with `scripts/manual-mvp-local-release.py` (`docs/manual-mvp-release.md`, "Local
-     release"): the read-only inventory, a new server (`fresh`), an interrupted
-     installation, and a release while the agent cannot. The owner removes the
+     release"): the read-only inventory, a new server (`fresh`), the interrupted
+     activation, and a release while the agent cannot. The owner removes the
      `capital-release` account, its sudo rule, the dispatcher's installed files and the SSH
      secrets in GitHub.
 
