@@ -4,9 +4,9 @@
 The pull agent (docs/pull-release-agent.md) releases every approved release of an
 existing installation. Root runs this for the rest: a new server (`fresh`), the
 interrupted activation (`resume-activation`), a release while the agent cannot, and the
-read-only inventory. (`resume-fresh` is retired: promotion refuses it; its checks stay.) It replaced the SSH release dispatcher (owner
-decision 2026-12-02): nothing reaches the server from outside, and running this as root is
-the approval.
+read-only inventory. (`resume-fresh` is retired: promotion refuses it; its checks stay.)
+It replaced the SSH release dispatcher (owner decision 2026-12-02): nothing reaches the
+server from outside, and running this as root is the approval.
 
 Run as root from a clean Git checkout of the receipt's commit that only root can change:
   manual-mvp-local-release.py inventory          read-only deployment inventory
