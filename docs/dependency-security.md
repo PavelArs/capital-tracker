@@ -1,5 +1,28 @@
 # Production dependency security record
 
+## cross-spawn and Alpine base packages — 2026-12-02
+
+Main CI run [46910926258](https://github.com/PavelArs/capital-tracker/actions/runs/46910926258)
+failed the Image Security Scan, and Dependabot PR CI run
+[46910974449](https://github.com/PavelArs/capital-tracker/actions/runs/46910974449)
+failed `pnpm audit:production` on critical
+[GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
+(cross-spawn `>=7.0.0 <7.1.0`, path `backend>argon2>cross-env>cross-spawn`, lockfile 7.0.6).
+
+- `pnpm-workspace.yaml` overrides `cross-spawn@7` to `^7.1.2`, which also lifts the
+  exact 7.0.6 pin of the development-only `@fission-ai/openspec`. The lockfile now
+  holds only cross-spawn 7.1.2 (same dependencies as 7.0.6). `pnpm audit:production`
+  reports no known vulnerabilities.
+- Trivy 0.74.0 with the 2026-12-02 database finds, beside cross-spawn, HIGH findings
+  in both Alpine 3.24.4 bases (`node:26.13.1-alpine3.24` and `nginx:1.31.10-alpine-slim`;
+  the newer `node:26.14.0-alpine3.24` too): busybox, busybox-binsh and ssl_client
+  1.37.0-r31 (CVE-2026-140044, fixed in 1.37.0-r32) and libcrypto3/libssl3 3.5.9
+  (CVE-2026-107494 and CVE-2026-124709, fixed in 3.5.10-r0). Both release stages now
+  `apk add` those fixed versions as floors, so a build fails if the mirror lacks them.
+- The full `pnpm audit` still shows development-only findings (zod via openspec;
+  minimatch, glob and terser via Jest and the Nest CLI). They are outside the
+  production gate and are left to the Dependabot updates.
+
 ## Axios 1.21.0 patch-group update — 2026-11-02
 
 The Dependabot minor-and-patch group moves backend and frontend to exact
