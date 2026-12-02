@@ -17,7 +17,7 @@ ENV VITE_API_URL=$VITE_API_URL
 
 RUN pnpm --dir frontend build
 
-FROM nginx:1.31.9-alpine-slim@sha256:5bfced78d24d644270bedb0a9968697042e38d5c03fb6354603df025279c1cbe AS release
+FROM nginx:1.31.10-alpine-slim@sha256:c293b28729906d97fa5302fce3bd79bd27a3ea9a5d9604e21c6ff0ebf14549fc AS release
 
 # Keep the floors for CVE-2026-103111 (pcre2 10.49-r0) and CVE-2026-14456 / CVE-2026-45447
 # (OpenSSL 3.5.8-r0) so that no older base can bring the vulnerable packages back.
