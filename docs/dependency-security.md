@@ -17,8 +17,9 @@ failed `pnpm audit:production` on critical
   in both Alpine 3.24.4 bases (`node:26.13.1-alpine3.24` and `nginx:1.31.10-alpine-slim`;
   the newer `node:26.14.0-alpine3.24` too): busybox, busybox-binsh and ssl_client
   1.37.0-r31 (CVE-2026-140044, fixed in 1.37.0-r32) and libcrypto3/libssl3 3.5.9
-  (CVE-2026-107494 and CVE-2026-124709, fixed in 3.5.10-r0). Both release stages now
-  `apk add` those fixed versions as floors, so a build fails if the mirror lacks them.
+  (CVE-2026-107494, fixed in 3.5.10-r0; CVE-2026-124709, fixed in 3.5.9-r2). Both
+  release stages now `apk add` floors of busybox 1.37.0-r32 and OpenSSL 3.5.10-r0, so
+  a build fails if the mirror lacks them.
 - The same change carries Dependabot's npm minor-and-patch group (#461, 26 updates,
   among them Axios 1.21.0 to **1.21.1**, NestJS 12.4.0 to 12.6.3 and openspec 2.0.0
   to 2.2.0, which still pins cross-spawn 7.0.6). The release-image provider probe
