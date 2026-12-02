@@ -20,9 +20,11 @@ failed `pnpm audit:production` on critical
   (CVE-2026-107494, fixed in 3.5.10-r0; CVE-2026-124709, fixed in 3.5.9-r2). Both
   release stages now `apk add` floors of busybox 1.37.0-r32 and OpenSSL 3.5.10-r0, so
   a build fails if the mirror lacks them.
-- The same change carries Dependabot's npm minor-and-patch group (#461, 26 updates,
-  among them Axios 1.21.0 to **1.21.1**, NestJS 12.4.0 to 12.6.3 and openspec 2.0.0
-  to 2.2.0, which still pins cross-spawn 7.0.6). The release-image provider probe
+- The same change carries Dependabot's npm minor-and-patch group (#461: 25 of its 26
+  updates, among them Axios 1.21.0 to **1.21.1**, NestJS 12.4.0 to 12.6.3 and openspec
+  2.0.0 to 2.2.0, which still pins cross-spawn 7.0.6). Biome stays at 2.6.6: 2.6.9
+  reports 15 new frontend `noDescendingSpecificity` warnings, and lint must not warn
+  more than main. The release-image provider probe
   (`tests/e2e/provider-proxy.cjs`) now asserts Axios 1.21.1; it had failed #461's
   `probes-1` shard on `'1.21.1' !== '1.21.0'`, and
   `node tests/transport/axios-http-characterization.cjs 1.21.1` passed 5/5 backend
