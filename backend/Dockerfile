@@ -19,6 +19,11 @@ RUN pnpm --filter capital-tracker-backend... install --prod --frozen-lockfile
 
 FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS release
 
+# The node 26.13.1 and 26.14.0 Alpine 3.24.4 bases ship busybox 1.37.0-r31 (CVE-2026-140044)
+# and OpenSSL 3.5.9-r0 (CVE-2026-107494, CVE-2026-124709); take the Alpine 3.24 fixes.
+RUN apk add --no-cache 'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32' \
+        'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0'
+
 # The compiled application and operational CLIs need Node, not package managers.
 RUN rm -rf /usr/local/lib/node_modules /opt/yarn-v* \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \

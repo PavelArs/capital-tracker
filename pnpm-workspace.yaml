@@ -14,6 +14,11 @@ allowBuilds:
   '@parcel/watcher': false
   unrs-resolver: false
 
+# GHSA-ghv9-86vm-4v8m (critical, fixed in 7.1.0): cross-env (argon2, production) and
+# @fission-ai/openspec (development, exact 7.0.6 pin) would otherwise keep 7.0.6.
+overrides:
+  'cross-spawn@7': ^7.1.2
+
 minimumReleaseAgeExclude:
   - '@nestjs/common@12.3.2'
   - '@nestjs/core@12.3.2'
