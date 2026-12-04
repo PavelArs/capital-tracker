@@ -6,8 +6,8 @@
 #   observe   check and log what would be released, release nothing (the mode after install)
 #   active    release owner-approved deploy runs
 #   update    refresh the agent and its systemd units from this checkout, keeping mode and token
-# It never touches the release dispatcher, its SSH principal, sudo rule, receipts,
-# the application runtime directory or its containers.
+# It never touches the release receipts, the registry login, the application runtime
+# directory or its containers.
 set -Eeuo pipefail
 umask 077
 [[ $(id -u) == 0 ]] || { echo 'Run as root' >&2; exit 1; }

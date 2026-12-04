@@ -8,7 +8,7 @@ After=docker.service snap.docker.dockerd.service
 Type=oneshot
 User=root
 # Paths and retention; see deploy/backup/README.md. PATH matches the bootstrap and the
-# dispatcher: systemd's default search path has no /snap/docker/current/bin.
+# release: systemd's default search path has no /snap/docker/current/bin.
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/docker/current/bin
 Environment=RELEASE_ROOT=/var/snap/docker/common/capital-tracker
 Environment=BACKUP_RETENTION_DAYS=30
