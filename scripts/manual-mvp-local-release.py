@@ -1,15 +1,26 @@
 #!/usr/bin/python3 -I
-"""Fixed server-side command for the restricted manual MVP SSH principal.
+"""Root's release command on the server (docs/manual-mvp-release.md, "Local release").
 
-Installed root-owned and invoked only through an SSH forced command plus an exact
-sudo rule without arguments. The client supplies one small JSON data request on
-stdin; it never supplies commands, paths, images, environment or files. Image
-digests, installation mode and reviewed server-file hashes come from an owner-
-installed receipt for the exact requested commit and CI run (version 1), or from the
-receipt promoted in the same environment-approved Actions job (version 2). A version 1
-deploy consumes its receipt before the runner starts, so that approval cannot be
-replayed; a version 2 request needs a new environment approval for every run. Either
-way the installed server files must match the receipt, so only root decides what runs.
+The pull agent (docs/pull-release-agent.md) releases every approved release of an
+existing installation. Root runs this for the rest: a new server (`fresh`), the
+interrupted activation (`resume-activation`), a release while the agent cannot, and the
+read-only inventory. (`resume-fresh` is retired: promotion refuses it; its checks stay.)
+It replaced the SSH release dispatcher (owner decision 2026-12-02): nothing reaches the
+server from outside, and running this as root is the approval.
+
+Run as root from a clean Git checkout of the receipt's commit that only root can change:
+  manual-mvp-local-release.py inventory          read-only deployment inventory
+  manual-mvp-local-release.py preflight RECEIPT  the runner's checks only; changes nothing
+  manual-mvp-local-release.py release RECEIPT    preflight, then deploy
+
+RECEIPT is the receipt a cd.yml run promoted (its `manual-mvp-release-receipt` artifact),
+saved where only root can change it. Before the runner starts, this checks that:
+- the receipt is well formed and names this checkout's commit;
+- main on GitHub is still at that commit (again right before deploy);
+- this checkout's server files match the receipt's hashes and only root can change them;
+- only root can change the runtime directory and the registry configuration.
+The runner then runs from this checkout with the receipt's images and a clean environment.
+Run `release` inside tmux or screen; a signal to this command never kills the runner.
 """
 
 import hashlib
@@ -17,15 +28,16 @@ import json
 import os
 import pathlib
 import re
+import signal
 import stat
 import subprocess
 import sys
 
-MAX_REQUEST_BYTES = 4096
+MAX_RECEIPT_BYTES = 64 * 1024
 MAX_TRUSTED_FILE_BYTES = 1024 * 1024
 MAX_TREE_ENTRIES = 100000
 
-RELEASE_DIR = pathlib.Path('/usr/local/libexec/capital-tracker/release')
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 RECEIPTS_DIR = pathlib.Path('/etc/capital-tracker/release-receipts')
 DOCKER_CONFIG_DIR = pathlib.Path('/etc/capital-tracker/docker-config')
 RUNTIME_DIR = pathlib.Path('/var/lib/capital-tracker')
@@ -36,20 +48,21 @@ RUNTIME_FILES = ('.env.release', '.backup-key')
 APPLICATION_UID = 1000
 APPLICATION_OWNED = ('.mfa-key', 'operator')
 REGISTRY_NAMESPACE = 'pavelars'
+REPOSITORY_URL = 'https://github.com/PavelArs/capital-tracker.git'
 
-# Installed names are fixed; the runner locates the normalizer beside itself.
+# Server files the release runs, by receipt name: paths in the checkout. The receipt
+# carries their hashes (scripts/manual-mvp-receipt.py; the pull agent uses the same set).
 FILES = {
-    'runner': 'manual-mvp-release.sh',
-    'inventory': 'manual-mvp-inventory.sh',
-    'normalizer': 'normalize-release-snapshot.awk',
+    'runner': 'scripts/manual-mvp-release.sh',
+    'inventory': 'scripts/manual-mvp-inventory.sh',
+    'normalizer': 'scripts/normalize-release-snapshot.awk',
     'compose': 'docker-compose.yml',
-    'pins': 'manual-mvp-infrastructure-pins.json',
-    'resume': 'manual-mvp-resume.py',
+    'pins': 'deploy/manual-mvp-infrastructure-pins.json',
+    'resume': 'scripts/manual-mvp-resume.py',
 }
-OPERATIONS = ('inventory', 'preflight', 'deploy')
-APPROVED_OPERATIONS = ('preflight', 'deploy')
 INSTALLATIONS = ('existing', 'fresh', 'resume-fresh', 'resume-activation')
 SAFE_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+GIT_TIMEOUT_SECONDS = 120
 
 COMMIT = re.compile(r'[a-f0-9]{40}')
 RUN_ID = re.compile(r'[1-9][0-9]{0,19}')
@@ -62,8 +75,6 @@ INFRASTRUCTURE_IMAGE = {
     'postgres': re.compile(r'ghcr\.io/' + REGISTRY_NAMESPACE + r'/capital-tracker-postgres@sha256:[a-f0-9]{64}'),
 }
 
-REQUEST_KEYS = {'version', 'operation', 'commit', 'runId'}
-APPROVED_REQUEST_KEYS = REQUEST_KEYS | {'receipt'}
 RECEIPT_KEYS = {
     'version', 'commit', 'runId', 'installation',
     'backend', 'frontend', 'postgres', 'files',
@@ -74,6 +85,8 @@ RESUME_ORIGIN = {
     'usedReceiptSha256': '56db9c19cfc8f5c5d08359e5f53f9c2122f369857123172f1e29168f4d61ebc3',
 }
 RESUME_POSTGRES = 'ghcr.io/pavelars/capital-tracker-postgres@sha256:c6a966be9561266a345c4c705a01a20fb82a061c3827e95b39e7127f7527f58f'
+
+USAGE = 'Usage: manual-mvp-local-release.py inventory | preflight RECEIPT | release RECEIPT'
 
 
 class Refusal(Exception):
@@ -117,37 +130,18 @@ def _full(pattern, value):
     return isinstance(value, str) and pattern.fullmatch(value) is not None
 
 
-def read_request(stream):
-    data = stream.read(MAX_REQUEST_BYTES + 1)
-    if len(data) > MAX_REQUEST_BYTES:
-        raise Refusal('request too large')
-    request = parse_json(data)
-    approved = _is_int(request.get('version'), 2)
-    if set(request) != (APPROVED_REQUEST_KEYS if approved else REQUEST_KEYS):
-        raise Refusal('unexpected request fields')
-    if not (approved or _is_int(request['version'], 1)):
-        raise Refusal('unsupported request version')
-    if request['operation'] not in (APPROVED_OPERATIONS if approved else OPERATIONS):
-        raise Refusal('unapproved operation')
-    if approved and not isinstance(request['receipt'], dict):
-        raise Refusal('independent release receipt required')
-    if not _full(COMMIT, request['commit']):
-        raise Refusal('malformed commit')
-    if not _full(RUN_ID, request['runId']):
-        raise Refusal('malformed run id')
-    return request
-
-
-def validate_receipt(request, receipt):
+def validate_receipt(receipt):
     if not isinstance(receipt, dict):
-        raise Refusal('independent release receipt required')
+        raise Refusal('a release receipt is required')
     resume = receipt.get('installation') == 'resume-fresh'
     if set(receipt) != (RECEIPT_KEYS | {'resumeOrigin'} if resume else RECEIPT_KEYS):
         raise Refusal('unexpected receipt fields')
     if not _is_int(receipt['version'], 1):
         raise Refusal('unsupported receipt version')
-    if receipt['commit'] != request['commit'] or receipt['runId'] != request['runId']:
-        raise Refusal('receipt belongs to another commit or run')
+    if not _full(COMMIT, receipt['commit']):
+        raise Refusal('malformed commit')
+    if not _full(RUN_ID, receipt['runId']):
+        raise Refusal('malformed run id')
     if receipt['installation'] not in INSTALLATIONS:
         raise Refusal('unapproved installation mode')
     if resume and (receipt['commit'] == RESUME_ORIGIN['commit'] or receipt['runId'] == RESUME_ORIGIN['ciRunId']):
@@ -235,8 +229,8 @@ def check_trusted_tree(path, owner_uid, stop_at=None, application_owned=(), appl
         raise Refusal('trusted tree unavailable') from error
 
 
-def check_trusted_file(path, owner_uid, stop_at=None):
-    """Return the SHA256 of a regular file that only the owner (or root) can replace.
+def check_trusted_file(path, owner_uid, stop_at=None, limit=MAX_TRUSTED_FILE_BYTES):
+    """Return the SHA256 and content of a regular file that only the owner (or root) can replace.
 
     The file and every ancestor up to ``stop_at`` (or ``/``) must be non-symlink,
     owner/root-owned and not group/world writable. Content is hashed through a
@@ -251,7 +245,7 @@ def check_trusted_file(path, owner_uid, stop_at=None):
         _check_ancestors(path, owner_uid, stop_at)
         descriptor = os.open(str(path), os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_CLOEXEC', 0))
     except OSError as error:
-        raise Refusal('trusted file unavailable') from error
+        raise Refusal('trusted file unavailable: {}'.format(path)) from error
     try:
         opened = os.fstat(descriptor)
         if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino) or not stat.S_ISREG(opened.st_mode):
@@ -263,7 +257,7 @@ def check_trusted_file(path, owner_uid, stop_at=None):
             if not chunk:
                 break
             size += len(chunk)
-            if size > MAX_TRUSTED_FILE_BYTES:
+            if size > limit:
                 raise Refusal('trusted file too large')
             chunks.append(chunk)
     finally:
@@ -272,71 +266,111 @@ def check_trusted_file(path, owner_uid, stop_at=None):
     return hashlib.sha256(content).hexdigest(), content
 
 
+# Git reads no system or global configuration: a `url.*.insteadOf` there could point the
+# main check at a mirror, and only the checkout's own configuration was checked.
+GIT_ENVIRONMENT = {'PATH': SAFE_PATH, 'HOME': '/root', 'LANG': 'C.UTF-8', 'GIT_TERMINAL_PROMPT': '0',
+                   'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
+
+
+def _git(config, *args):
+    environment = dict(GIT_ENVIRONMENT)
+    if args[0] == 'ls-remote':
+        # Ask GitHub itself, outside any repository, so no configuration can rewrite the URL.
+        environment['GIT_DIR'] = '/dev/null'
+        argv = ['git'] + list(args)
+    else:
+        # `git status` would run a file system monitor that the repository configuration names.
+        argv = ['git', '-C', str(config.checkout_dir), '-c', 'core.fsmonitor=false'] + list(args)
+    try:
+        result = subprocess.run(argv, env=environment,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                check=False, timeout=GIT_TIMEOUT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Refusal('git {} failed: {}'.format(args[0], error)) from None
+    if result.returncode != 0:
+        raise Refusal('git {} failed'.format(args[0]))
+    return result.stdout.decode('utf-8', 'replace').strip()
+
+
 class Config:
-    def __init__(self, release_dir=RELEASE_DIR, receipts_dir=RECEIPTS_DIR,
-                 docker_config_dir=DOCKER_CONFIG_DIR, owner_uid=0, stop_at=None,
-                 runtime_dir=RUNTIME_DIR, application_uid=APPLICATION_UID):
-        self.release_dir = pathlib.Path(release_dir)
-        self.receipts_dir = pathlib.Path(receipts_dir)
+    def __init__(self, checkout_dir=ROOT, docker_config_dir=DOCKER_CONFIG_DIR, owner_uid=0, stop_at=None,
+                 runtime_dir=RUNTIME_DIR, application_uid=APPLICATION_UID, receipts_dir=RECEIPTS_DIR, git=_git):
+        self.checkout_dir = pathlib.Path(checkout_dir)
         self.docker_config_dir = pathlib.Path(docker_config_dir)
         self.owner_uid = owner_uid
         self.stop_at = stop_at
         self.runtime_dir = pathlib.Path(runtime_dir)
         self.application_uid = application_uid
+        self.receipts_dir = pathlib.Path(receipts_dir)
+        self.git = git
 
 
-def _installed(config, name):
-    return config.release_dir / FILES[name]
+def _file(config, name):
+    return config.checkout_dir / FILES[name]
 
 
-def _receipt_path(request, config):
-    return config.receipts_dir / '{}-{}.json'.format(request['commit'], request['runId'])
+def read_receipt(path, config):
+    """Root saved the receipt; it must be a regular file only root can change."""
+    _, content = check_trusted_file(pathlib.Path(path).absolute(), config.owner_uid, config.stop_at,
+                                    MAX_RECEIPT_BYTES)
+    return validate_receipt(parse_json(content))
 
 
-def load_receipt(request, config):
-    path = _receipt_path(request, config)
-    if not os.path.lexists(str(path)):
-        raise Refusal('independent release receipt required')
-    _, content = check_trusted_file(path, config.owner_uid, config.stop_at)
-    return validate_receipt(request, parse_json(content))
-
-
-def consume_receipt(request, config):
-    """Move an approved receipt out of reach before deploying; retries need re-approval."""
-    path = _receipt_path(request, config)
-    used = config.receipts_dir / 'used'
+def check_git_dir(config):
+    """Git runs what its repository configuration names, so only root may change that."""
+    git_dir = config.checkout_dir / '.git'
     try:
-        if not os.path.lexists(str(used)):
-            os.mkdir(str(used), 0o700)
-        check_trusted_tree(used, config.owner_uid, config.stop_at)
-        os.replace(str(path), str(used / path.name))
+        info = os.lstat(str(git_dir))
     except OSError as error:
-        raise Refusal('approved receipt could not be consumed') from error
+        raise Refusal('the checkout has no .git directory') from error
+    if not stat.S_ISDIR(info.st_mode):
+        raise Refusal('the checkout .git is not a directory')
+    try:
+        _check_owner_and_mode(info, config.owner_uid)
+    except Refusal as refusal:
+        raise Refusal('{}: {}'.format(git_dir, refusal))
+    check_trusted_file(git_dir / 'config', config.owner_uid, config.stop_at)
 
 
-def verify_installation(receipt, config):
-    """Every reviewed server file must match the receipt; pins must match its images."""
+def check_checkout(config, commit):
+    """A clean checkout of the receipt's commit, which is still the head of main."""
+    check_git_dir(config)
+    if config.git(config, 'status', '--porcelain', '--untracked-files=no'):
+        raise Refusal('the checkout has local changes')
+    if config.git(config, 'rev-parse', 'HEAD') != commit:
+        raise Refusal('the checkout is not at the receipt commit; check out {}'.format(commit))
+    remote = config.git(config, 'ls-remote', '--exit-code', REPOSITORY_URL, 'refs/heads/main').split()
+    if not remote or remote[0] != commit:
+        raise Refusal('main has moved on from the receipt commit; promote the new head instead')
+
+
+def check_pins(content, receipt):
+    pins = parse_json(content)
+    source = pins.get('postgres')
+    if (not isinstance(source, dict)
+            or set(source) != {'tag', 'dockerfile', 'dockerfileSha256', 'baseRegistryDigest', 'registryDigest', 'originRevision'}
+            or source['tag'] != 'capital-tracker-postgres:acceptance'
+            or source['dockerfile'] != 'deploy/postgres.Dockerfile'
+            or not _full(SHA256, source['dockerfileSha256'])
+            or source['baseRegistryDigest'] != 'postgres@sha256:d8703cd7fba306b9fec9268ecedfa8a966846c053036a60e3635791957eb2f66'
+            or source['registryDigest'] != RESUME_POSTGRES
+            or source['originRevision'] != RESUME_ORIGIN['commit']
+            or pins.get('resumeOrigin') != RESUME_ORIGIN):
+        raise Refusal('invalid reviewed PostgreSQL source pins')
+    if receipt['installation'] == 'resume-fresh' and receipt['postgres'] != source['registryDigest']:
+        raise Refusal('resume PostgreSQL differs from reviewed original')
+    # The derived PostgreSQL digest comes from the receipt, never its base pin.
+    # The hash of this file binds the separately reviewed source inputs.
+
+
+def verify_checkout(receipt, config):
+    """Every server file of the checkout matches the receipt; the pins match its images."""
     for name, expected in sorted(receipt['files'].items()):
-        digest, content = check_trusted_file(_installed(config, name), config.owner_uid, config.stop_at)
+        digest, content = check_trusted_file(_file(config, name), config.owner_uid, config.stop_at)
         if digest != expected:
-            raise Refusal('installed {} differs from the reviewed receipt'.format(name))
+            raise Refusal('{} differs from the receipt'.format(FILES[name]))
         if name == 'pins':
-            pins = parse_json(content)
-            source = pins.get('postgres')
-            if (not isinstance(source, dict)
-                    or set(source) != {'tag', 'dockerfile', 'dockerfileSha256', 'baseRegistryDigest', 'registryDigest', 'originRevision'}
-                    or source['tag'] != 'capital-tracker-postgres:acceptance'
-                    or source['dockerfile'] != 'deploy/postgres.Dockerfile'
-                    or not _full(SHA256, source['dockerfileSha256'])
-                    or source['baseRegistryDigest'] != 'postgres@sha256:d8703cd7fba306b9fec9268ecedfa8a966846c053036a60e3635791957eb2f66'
-                    or source['registryDigest'] != RESUME_POSTGRES
-                    or source['originRevision'] != RESUME_ORIGIN['commit']
-                    or pins.get('resumeOrigin') != RESUME_ORIGIN):
-                raise Refusal('invalid reviewed PostgreSQL source pins')
-            if receipt['installation'] == 'resume-fresh' and receipt['postgres'] != source['registryDigest']:
-                raise Refusal('resume PostgreSQL differs from reviewed original')
-            # The derived PostgreSQL digest comes from owner approval, never its base pin.
-            # The hash above binds the separately reviewed source inputs.
+            check_pins(content, receipt)
 
 
 def check_registry_config(config):
@@ -355,71 +389,104 @@ def check_registry_config(config):
             raise Refusal('unapproved extra CLI plugin directory')
 
 
-def build_command(request, config, receipt=None):
-    """Return the fixed argv and complete environment for an approved request."""
-    environment = {'PATH': SAFE_PATH, 'HOME': '/root', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8',
-                   'DOCKER_CONFIG': str(config.docker_config_dir), 'RELEASE_ROOT': str(config.runtime_dir)}
-    check_registry_config(config)
-    if request['operation'] == 'inventory':
-        check_trusted_file(_installed(config, 'inventory'), config.owner_uid, config.stop_at)
-        return ['/bin/bash', str(_installed(config, 'inventory'))], environment
-    if receipt is None:
-        raise Refusal('independent release receipt required')
-    verify_installation(receipt, config)
-    # The privileged runner reads and writes throughout the runtime directory, so no
-    # other account may own or be able to redirect any entry there.
+def check_runtime(receipt, config):
+    # The runner reads and writes throughout the runtime directory as root, so no other
+    # account may own or be able to redirect any entry there.
     check_trusted_tree(config.runtime_dir, config.owner_uid, config.stop_at,
                        APPLICATION_OWNED, config.application_uid)
     for name in RUNTIME_FILES:
         check_trusted_file(config.runtime_dir / name, config.owner_uid, config.stop_at)
     if receipt['installation'] == 'existing' and not os.path.lexists(str(config.runtime_dir / '.release-managed-env')):
         check_trusted_file(config.runtime_dir / '.env', config.owner_uid, config.stop_at)
+
+
+def _base_environment(config):
+    return {'PATH': SAFE_PATH, 'HOME': '/root', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8',
+            'DOCKER_CONFIG': str(config.docker_config_dir), 'RELEASE_ROOT': str(config.runtime_dir)}
+
+
+def inventory_command(config):
+    check_registry_config(config)
+    check_trusted_file(_file(config, 'inventory'), config.owner_uid, config.stop_at)
+    return ['/bin/bash', str(_file(config, 'inventory'))], _base_environment(config)
+
+
+def runner_command(operation, receipt, config):
+    """The fixed argv and complete environment of the runner of this checkout."""
+    environment = _base_environment(config)
     environment.update({
-        'RELEASE_ROOT': str(config.runtime_dir),
         'RELEASE_RUNTIME_FILE': str(config.runtime_dir / '.env.release'),
         'RELEASE_BACKUP_KEY_FILE': str(config.runtime_dir / '.backup-key'),
         'RELEASE_INSTALLATION': receipt['installation'],
         'RELEASE_POSTGRES_IMAGE': receipt['postgres'],
-        'RELEASE_COMPOSE_FILE': str(_installed(config, 'compose')),
-        'RELEASE_RESUME_HELPER': str(_installed(config, 'resume')),
-        'RELEASE_PINS_FILE': str(_installed(config, 'pins')),
+        'RELEASE_COMPOSE_FILE': str(_file(config, 'compose')),
+        'RELEASE_RESUME_HELPER': str(_file(config, 'resume')),
+        'RELEASE_PINS_FILE': str(_file(config, 'pins')),
         'RELEASE_USED_RECEIPTS_DIR': str(config.receipts_dir / 'used'),
     })
-    argv = ['/bin/bash', str(_installed(config, 'runner')), request['operation'], request['commit']]
-    if request['operation'] == 'deploy':
+    argv = ['/bin/bash', str(_file(config, 'runner')), operation, receipt['commit']]
+    if operation == 'deploy':
         argv += [receipt['backend'], receipt['frontend']]
     return argv, environment
 
 
-def dispatch(request, config, run):
-    approved = request['version'] == 2
-    if approved:
-        # The environment-approved job promoted this receipt; it never touches owner receipts.
-        receipt = validate_receipt(request, request['receipt'])
-    else:
-        receipt = None if request['operation'] == 'inventory' else load_receipt(request, config)
-    argv, environment = build_command(request, config, receipt)
-    if request['operation'] == 'deploy' and not approved:
-        consume_receipt(request, config)
-    return run(argv, environment)
+def execute(arguments, config, run):
+    if arguments == ['inventory']:
+        return run(*inventory_command(config))
+    if len(arguments) != 2 or arguments[0] not in ('preflight', 'release'):
+        raise Refusal(USAGE)
+    operation = arguments[0]
+    receipt = read_receipt(arguments[1], config)
+    check_checkout(config, receipt['commit'])
+    check_registry_config(config)
+    verify_checkout(receipt, config)
+    check_runtime(receipt, config)
+    print('local {}: commit={} run={} installation={}'.format(
+        operation, receipt['commit'], receipt['runId'], receipt['installation']), file=sys.stderr, flush=True)
+    code = run(*runner_command('preflight', receipt, config))
+    if code != 0 or operation == 'preflight':
+        return code
+    check_checkout(config, receipt['commit'])
+    return run(*runner_command('deploy', receipt, config))
 
 
-def _run(argv, environment):
-    return subprocess.run(argv, env=environment, stdin=subprocess.DEVNULL, cwd='/', check=False).returncode
+class Runner:
+    """Runs the runner to its end; a signal to this command never kills it.
+
+    Ctrl-C reaches the runner from the terminal on its own, and the runner's exit trap rolls
+    back to the previous pair: killing it then would leave the application stopped. A
+    signal only stops this command from starting anything after the runner ends.
+    """
+
+    SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+    def __init__(self):
+        self.received = []
+
+    def install(self):
+        # A handler, not SIG_IGN: the runner must not inherit an ignored signal.
+        for number in self.SIGNALS:
+            signal.signal(number, self._remember)
+
+    def _remember(self, number, frame):
+        self.received.append(number)
+
+    def __call__(self, argv, environment):
+        if self.received:
+            raise Refusal('stopped by signal {}; nothing more was started'.format(self.received[0]))
+        process = subprocess.Popen(argv, env=environment, stdin=subprocess.DEVNULL, cwd='/')
+        code = process.wait()
+        return code if code >= 0 else 128 - code
 
 
-def main(argv=None, stdin=None):
+def main(argv=None):
     argv = sys.argv if argv is None else argv
-    stdin = sys.stdin.buffer if stdin is None else stdin
     try:
-        if len(argv) != 1:
-            raise Refusal('arguments are not accepted')
         if os.geteuid() != 0:
-            raise Refusal('dispatcher must run through its exact sudo rule')
-        request = read_request(stdin)
-        print('dispatch operation={} commit={} run={}'.format(
-            request['operation'], request['commit'], request['runId']), file=sys.stderr, flush=True)
-        return dispatch(request, Config(), _run)
+            raise Refusal('run as root on the server')
+        runner = Runner()
+        runner.install()
+        return execute(list(argv[1:]), Config(), runner)
     except Refusal as refusal:
         print('refused: {}'.format(refusal), file=sys.stderr)
         return 2

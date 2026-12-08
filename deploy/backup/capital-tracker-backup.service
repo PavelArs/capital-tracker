@@ -6,7 +6,7 @@ After=docker.service
 [Service]
 Type=oneshot
 User=root
-# Paths and retention; see deploy/backup/README.md. PATH matches the bootstrap and the dispatcher.
+# Paths and retention; see deploy/backup/README.md. PATH matches the bootstrap and the release command.
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=RELEASE_ROOT=/var/lib/capital-tracker
 Environment=BACKUP_RETENTION_DAYS=30

@@ -12,8 +12,8 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 export DOCKER_CONFIG=/etc/capital-tracker/docker-config
 source_dir=$(cd "$(dirname "$0")/.." && pwd)
-# Root-reviewed metadata can precede runtime creation; final single-use dispatcher
-# approval follows bootstrap/installation. Never source the receipt or runtime data.
+# Root-reviewed metadata can precede runtime creation; root's local release
+# (scripts/manual-mvp-local-release.py) follows bootstrap. Never source the receipt or runtime data.
 /usr/bin/python3 -I - "$source_dir" "$receipt" "$postgres_image" <<'PYTHON'
 import importlib.util, pathlib, subprocess, sys
 root = pathlib.Path(sys.argv[1])
@@ -23,8 +23,8 @@ spec.loader.exec_module(module)
 try:
     commit = subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip()
     module.validate_bootstrap_receipt(sys.argv[2], sys.argv[3], commit, root)
-    module.dispatcher.check_registry_config(module.dispatcher.Config())
-except (module.dispatcher.Refusal, KeyError, TypeError, OSError, subprocess.SubprocessError):
+    module.local.check_registry_config(module.local.Config())
+except (module.local.Refusal, KeyError, TypeError, OSError, subprocess.SubprocessError):
     raise SystemExit('Bootstrap receipt validation refused')
 PYTHON
 [[ $account == root ]] || { echo 'Runtime owner must be root'; exit 1; }

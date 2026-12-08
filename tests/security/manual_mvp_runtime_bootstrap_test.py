@@ -102,7 +102,7 @@ class RuntimeBootstrapProcessAcceptance(unittest.TestCase):
         shutil.copyfile(REPO / "deploy/nginx.conf", self.checkout / "deploy/nginx.conf")
         (self.checkout / "scripts/manual-mvp-receipt.py").write_text(
             "import types\n"
-            "dispatcher = types.SimpleNamespace(Config=lambda: None, check_registry_config=lambda config: None)\n"
+            "local = types.SimpleNamespace(Config=lambda: None, check_registry_config=lambda config: None)\n"
             "def validate_bootstrap_receipt(*args): pass\n")
         self.bin = self.base / "bin"
         self.bin.mkdir()

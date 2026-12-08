@@ -1,7 +1,7 @@
 # Pull release agent
 
 Owner decision (2026-11-19): production releases move from the SSH release dispatcher
-(`scripts/manual-mvp-dispatcher.py`, `docs/manual-mvp-release.md`) to an agent on the
+(removed in step 3, `docs/manual-mvp-release.md`) to an agent on the
 server that pulls owner-approved releases from GitHub. The approval stays where it is:
 the required reviewer on the `production` environment presses "Approve and deploy" in
 Actions. The release itself stays the same runner, `scripts/manual-mvp-release.sh`:
@@ -28,18 +28,17 @@ The change landed in small steps:
    - It accepts only a `production-release` status that names its own run attempt and was
      posted with the owner's token, so an earlier attempt's result on the same commit or a
      status written by a workflow never counts.
-3. **Retire the dispatcher.** First (in place): `cd.yml` has no dispatcher path and no
-   server credential. Every approved release goes to the agent, the repository variable
-   `DEPLOY_PULL` is no longer read, and the manual modes are `release` (an `existing`
-   installation only) and `promote`. The owner then deletes the SSH secrets in GitHub
-   (`docs/manual-mvp-release.md`); the `capital-release` account goes with the dispatcher's
-   code. Next: remove the
-   dispatcher's code, once the modes it alone serves (`inventory`, `preflight`, `deploy`,
-   and the `fresh` and `resume-activation` installations) have a replacement or the owner
-   drops them. `scripts/manual-mvp-receipt.py`, which writes every release receipt, and
-   `scripts/manual-mvp-server-bootstrap.sh` import the dispatcher module, so its shared
-   checks move first. Until then root can run the installed dispatcher locally for those
-   modes.
+3. **Retire the dispatcher.**
+   - First: `cd.yml` has no dispatcher path and no server credential. Every approved
+     release goes to the agent, the repository variable `DEPLOY_PULL` is no longer read,
+     and the manual modes are `release` (an `existing` installation only) and `promote`.
+   - Then (owner decision 2026-12-02, "install by hand"): the dispatcher, its installer
+     and its SSH account are removed. Root runs what the agent does not do on the server
+     with `scripts/manual-mvp-local-release.py` (`docs/manual-mvp-release.md`, "Local
+     release"): the read-only inventory, a new server (`fresh`), the interrupted
+     activation, and a release while the agent cannot. The owner removes the
+     `capital-release` account, its sudo rule, the dispatcher's installed files and the SSH
+     secrets in GitHub.
 
 ## What the agent trusts
 
@@ -80,7 +79,7 @@ account and can approve a deployment can therefore run code as root on the serve
 only change the application. Keep two-factor authentication on that account and the
 required reviewer on `production`.
 
-Before the runner starts, the agent repeats most of the dispatcher's local checks: the runtime
+Before the runner starts, the agent makes most of the local release's checks: the runtime
 directory `/var/lib/capital-tracker` is root-owned without symlinks or
 group/world-writable entries (`.mfa-key` and `operator/` may belong to uid 1000),
 `.env.release` and `.backup-key` are root-owned regular files, and the dedicated registry
@@ -89,7 +88,7 @@ gets a fixed environment (`DOCKER_CONFIG`, `RELEASE_*`, a clean `PATH`) and the 
 file of the approved commit. If the daily backup holds the server lock, the agent waits
 for it instead of failing, with one 40-minute budget counted from its first wait: deploy
 starts within about 40 minutes of that (preflight included) or the release is refused.
-One dispatcher check is not repeated: the content of the PostgreSQL pins (only read for a
+One of the local release's checks is left out: the content of the PostgreSQL pins (only read for a
 `resume-fresh` installation, which the agent refuses).
 
 In `active` mode the agent reports on the commit as the status `production-release`:
@@ -110,7 +109,7 @@ Docker, so at shutdown Docker is still running for that rollback; systemd allows
 minutes. The agent never starts Docker itself.
 
 Observe mode reads the same runs, including ones that finished before a pass saw them
-(the dispatcher's release often ends within a minute of its receipt upload), never posts
+(a release can end within a minute of its receipt upload), never posts
 a status, never takes the server lock and never starts the runner.
 
 ## Files on the server
@@ -123,8 +122,8 @@ a status, never takes the server lock and never starts the runner.
 | `/etc/capital-tracker/deploy-agent.token` | root, 0600 | the GitHub token |
 | `/var/lib/capital-tracker-agent/` | root, 0700 | the agent's clone (`repo/`), run markers, lock |
 
-The installer never touches the dispatcher, its SSH account, sudo rule, receipts, the
-runtime directory or the containers.
+The installer never touches the release receipts, the registry login, the runtime
+directory or the containers.
 
 ## Owner setup (once, after this change is on `main`)
 
@@ -155,9 +154,10 @@ Approve a release as usual. The deploy job's step "Wait for the server agent's r
 shows the agent's result, and the journal on the server
 (`journalctl -u capital-tracker-deploy-agent`) shows the runner's output.
 
-There is no switch back to the dispatcher in Actions. If the agent cannot release, read
-its journal, then `update` it from the approved commit or set it `active` again; in an
-emergency root can run the installed dispatcher locally (`docs/manual-mvp-release.md`).
+There is no switch back to the dispatcher. If the agent cannot release, read its journal,
+then `update` it from the approved commit or set it `active` again. In an emergency root
+can release the promoted receipt with the local release (`docs/manual-mvp-release.md`,
+"Local release").
 
 ## Other commands
 
