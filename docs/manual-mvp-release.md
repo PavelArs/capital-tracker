@@ -72,7 +72,10 @@ then deploy. Before the runner starts, the command checks that:
 - the receipt is well formed: pinned `ghcr.io/pavelars/capital-tracker-{backend,frontend,postgres}`
   digests, a known installation and the hashes of the six server files;
 - the checkout is clean and at the receipt's commit, and main on GitHub is still at that
-  commit, again right before deploy, so an obsolete candidate is refused;
+  commit, again right before deploy, so an obsolete candidate is refused. Git reads no
+  system or global configuration, and the main check runs outside the checkout, so no
+  `url.*.insteadOf` can point it at a mirror. Git gets no proxy settings either, so the
+  server needs direct HTTPS access to GitHub, as the pull agent does;
 - the checkout's runner, inventory, normalizer, Compose file, pins and resume helper match
   the receipt's hashes, and they and their directories are root-owned and not group/world
   writable;

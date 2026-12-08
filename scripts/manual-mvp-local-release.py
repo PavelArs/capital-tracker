@@ -266,12 +266,23 @@ def check_trusted_file(path, owner_uid, stop_at=None, limit=MAX_TRUSTED_FILE_BYT
     return hashlib.sha256(content).hexdigest(), content
 
 
+# Git reads no system or global configuration: a `url.*.insteadOf` there could point the
+# main check at a mirror, and only the checkout's own configuration was checked.
+GIT_ENVIRONMENT = {'PATH': SAFE_PATH, 'HOME': '/root', 'LANG': 'C.UTF-8', 'GIT_TERMINAL_PROMPT': '0',
+                   'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
+
+
 def _git(config, *args):
-    environment = {'PATH': SAFE_PATH, 'HOME': '/root', 'LANG': 'C.UTF-8', 'GIT_TERMINAL_PROMPT': '0'}
-    try:
+    environment = dict(GIT_ENVIRONMENT)
+    if args[0] == 'ls-remote':
+        # Ask GitHub itself, outside any repository, so no configuration can rewrite the URL.
+        environment['GIT_DIR'] = '/dev/null'
+        argv = ['git'] + list(args)
+    else:
         # `git status` would run a file system monitor that the repository configuration names.
-        result = subprocess.run(['git', '-C', str(config.checkout_dir), '-c', 'core.fsmonitor=false'] + list(args),
-                                env=environment,
+        argv = ['git', '-C', str(config.checkout_dir), '-c', 'core.fsmonitor=false'] + list(args)
+    try:
+        result = subprocess.run(argv, env=environment,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 check=False, timeout=GIT_TIMEOUT_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as error:

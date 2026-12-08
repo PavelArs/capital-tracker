@@ -416,6 +416,52 @@ class LocalReleaseWithRealGit(unittest.TestCase):
         self.git("checkout", "-q", "--detach", self.commit)
         self.assertRaisesRegex(local.Refusal, "main has moved on", self.check)
 
+    def move_main_and_leave_a_stale_mirror(self):
+        mirror = pathlib.Path(self.directory.name).resolve() / "mirror.git"
+        self.git("clone", "-q", "--bare", str(self.origin), str(mirror), cwd=self.directory.name)
+        self.git("-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.invalid",
+                 "commit", "-q", "--allow-empty", "-m", "two")
+        self.git("push", "-q", str(self.origin), "HEAD:main")
+        self.git("checkout", "-q", "--detach", self.commit)
+        return "url.file://{}.insteadOf".format(mirror), "file://{}".format(self.origin)
+
+    def test_main_check_ignores_a_url_rewrite_in_the_repository_configuration(self):
+        key, origin = self.move_main_and_leave_a_stale_mirror()
+        self.git("config", key, origin)
+        # Root runs the command from inside the checkout, where Git would find this configuration.
+        previous = os.getcwd()
+        os.chdir(self.checkout)
+        try:
+            self.assertRaisesRegex(local.Refusal, "main has moved on", self.check)
+        finally:
+            os.chdir(previous)
+
+    def test_main_check_ignores_a_url_rewrite_in_the_global_configuration(self):
+        key, origin = self.move_main_and_leave_a_stale_mirror()
+        home = pathlib.Path(self.directory.name).resolve()
+        subprocess.run(["git", "config", "--file", str(home / ".gitconfig"), key, origin], check=True)
+        with mock.patch.dict(local.GIT_ENVIRONMENT, {"HOME": str(home)}):
+            self.assertRaisesRegex(local.Refusal, "main has moved on", self.check)
+
+    def test_main_check_runs_outside_the_checkout_with_no_system_or_global_configuration(self):
+        calls = []
+
+        def run(argv, **options):
+            calls.append((argv, options["env"]))
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+        with mock.patch.object(local.subprocess, "run", run):
+            local._git(self.config, "ls-remote", "--exit-code", local.REPOSITORY_URL, "refs/heads/main")
+            local._git(self.config, "status", "--porcelain", "--untracked-files=no")
+        (remote, remote_env), (status, status_env) = calls
+        self.assertEqual(remote, ["git", "ls-remote", "--exit-code", local.REPOSITORY_URL, "refs/heads/main"])
+        self.assertEqual(remote_env["GIT_DIR"], "/dev/null")
+        self.assertEqual(status[:3], ["git", "-C", str(self.checkout)])
+        self.assertNotIn("GIT_DIR", status_env)
+        for environment in (remote_env, status_env):
+            self.assertEqual(environment["GIT_CONFIG_NOSYSTEM"], "1")
+            self.assertEqual(environment["GIT_CONFIG_GLOBAL"], "/dev/null")
+
     def test_never_runs_the_file_system_monitor_a_repository_names(self):
         sentinel = pathlib.Path(self.directory.name) / "fsmonitor-ran"
         hook = pathlib.Path(self.directory.name) / "fsmonitor"
