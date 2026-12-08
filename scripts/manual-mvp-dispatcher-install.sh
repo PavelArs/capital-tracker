@@ -129,20 +129,18 @@ case ${1:-} in
     install -d -o root -g root -m 0700 "$receipts" "$docker_config"
     validate_paths required "d:$home/.ssh" "d:$release" "d:$receipts" "d:$docker_config"
     publish_release_files
-    # Keep registry authentication private while configuring only the installed
-    # native Snap Compose directory. No global Docker executable/plugin changes.
+    # Keep registry authentication private. Compose comes from Docker Engine's own
+    # system plugin directory, so the private configuration names no extra plugin directory.
     staged=$(mktemp)
     /usr/bin/python3 -I - "$docker_config/config.json" "$staged" <<'PYCONFIG'
-import json, os, pathlib, sys
+import json, pathlib, sys
 settings = pathlib.Path(sys.argv[1])
 try:
     data = json.loads(settings.read_text()) if settings.exists() else {}
     if not isinstance(data, dict):
         raise ValueError()
-    if os.access('/snap/docker/current/bin/docker', os.X_OK):
-        data['cliPluginsExtraDirs'] = ['/snap/docker/current/usr/libexec/docker/cli-plugins']
-    elif 'cliPluginsExtraDirs' in data:
-        raise ValueError()
+    # Older Snap installations wrote this key; the dispatcher refuses it now.
+    data.pop('cliPluginsExtraDirs', None)
     pathlib.Path(sys.argv[2]).write_text(json.dumps(data) + '\n')
 except (OSError, ValueError):
     raise SystemExit('Refusing invalid dedicated Docker configuration')
@@ -175,11 +173,11 @@ PYCONFIG
     mv -T "$sudoers.next" "$sudoers"
     validate_paths required "f:$sudoers"
     # The dispatcher refuses runtime inputs that another account could replace.
-    if [[ -d /var/snap/docker/common/capital-tracker ]]; then
-      find /var/snap/docker/common/capital-tracker \( -type l -o ! -user root -o -perm /022 \) -print \
+    if [[ -d /var/lib/capital-tracker ]]; then
+      find /var/lib/capital-tracker \( -type l -o ! -user root -o -perm /022 \) -print \
         | sed 's/^/Will be refused until root-owned, not a link and not group\/world writable: /' | head -50
     fi
-    for path in /var/snap/docker/common/capital-tracker/.env.release /var/snap/docker/common/capital-tracker/.backup-key; do
+    for path in /var/lib/capital-tracker/.env.release /var/lib/capital-tracker/.backup-key; do
       [[ -e $path ]] || echo "Not yet present (required before preflight/deploy): $path"
     done
     sshd -T 2>/dev/null | grep -Ei '^(allowusers|allowgroups) ' || true
