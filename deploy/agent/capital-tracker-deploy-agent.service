@@ -6,7 +6,7 @@ Wants=network-online.target
 # Ordering only (no Wants=): a pass every minute must not start Docker the owner stopped.
 # At shutdown the agent stops before Docker, so the runner's rollback can still restart the
 # applications; the agent reads the runner's output until it exits (SIGTERM starts nothing new).
-After=network-online.target docker.service snap.docker.dockerd.service
+After=network-online.target docker.service
 
 [Service]
 Type=oneshot

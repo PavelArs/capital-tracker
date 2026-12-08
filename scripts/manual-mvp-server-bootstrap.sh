@@ -8,7 +8,7 @@ postgres_image=${2:?Required scanned PostgreSQL18 image digest}
 receipt=${3:?Required root-reviewed fresh candidate receipt}
 [[ $postgres_image =~ ^ghcr\.io/pavelars/capital-tracker-postgres@sha256:[a-f0-9]{64}$ ]] || { echo 'Pinned reviewed infrastructure image required'; exit 1; }
 [[ $account =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || exit 2
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/docker/current/bin
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 export DOCKER_CONFIG=/etc/capital-tracker/docker-config
 source_dir=$(cd "$(dirname "$0")/.." && pwd)
@@ -29,7 +29,7 @@ except (module.dispatcher.Refusal, KeyError, TypeError, OSError, subprocess.Subp
 PYTHON
 [[ $account == root ]] || { echo 'Runtime owner must be root'; exit 1; }
 id "$account" >/dev/null
-root=/var/snap/docker/common/capital-tracker
+root=/var/lib/capital-tracker
 domain=capital.pavelars.ru
 [[ ! -e /etc/nginx/sites-enabled/capital.pavelars.ru && ! -L /etc/nginx/sites-enabled/capital.pavelars.ru ]] || { echo 'Existing enabled target vhost preserved; inspect before setup'; exit 1; }
 # Validate all existing custom destinations before install, writes or edge changes.

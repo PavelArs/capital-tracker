@@ -155,7 +155,7 @@ class AgentFixture(unittest.TestCase):
         token.chmod(0o600)
         docker = etc / 'docker-config'
         docker.mkdir()
-        (docker / 'config.json').write_text(json.dumps({'auths': {}, 'cliPluginsExtraDirs': [agent.SNAP_PLUGINS_DIR]}))
+        (docker / 'config.json').write_text(json.dumps({'auths': {}}))
         self.state = self.root / 'state'
         self.state.mkdir(mode=0o700)
         self.state.chmod(0o700)
@@ -1068,7 +1068,7 @@ class SystemdUnits(unittest.TestCase):
         timer = (REPO / 'deploy/agent/capital-tracker-deploy-agent.timer').read_text()
         installer = (REPO / 'scripts/deploy-agent-install.sh').read_text()
         self.assertIn('Type=oneshot', service)
-        self.assertIn('After=network-online.target docker.service snap.docker.dockerd.service', service)
+        self.assertIn('After=network-online.target docker.service\n', service)
         # Ordering only: a pass every minute must not start Docker the owner stopped.
         self.assertIn('Wants=network-online.target\n', service)
         self.assertNotIn('Wants=network-online.target docker', service)

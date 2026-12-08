@@ -6,7 +6,7 @@
 # Run as root from a clean checkout. No password is printed or passed as an argument.
 set -Eeuo pipefail
 umask 077
-root=${RELEASE_ROOT:-/var/snap/docker/common/capital-tracker}
+root=${RELEASE_ROOT:-/var/lib/capital-tracker}
 runtime=${RELEASE_RUNTIME_FILE:-$root/.env.release}
 role=capital_app
 db=capital_tracker_db
