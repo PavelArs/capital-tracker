@@ -76,21 +76,20 @@ then deploy. Before the runner starts, the command checks that:
 - the checkout's runner, inventory, normalizer, Compose file, pins and resume helper match
   the receipt's hashes, and they and their directories are root-owned and not group/world
   writable;
-- the whole `/var/snap/docker/common/capital-tracker` managed tree (including
+- the whole `/var/lib/capital-tracker` managed tree (including
   `.env.release`, `.backup-key`, `releases/` and `backups/`) is root-owned, free of
   symlinks and not group/world writable. The only exceptions are the bootstrap-created
   `.mfa-key` and `operator/` subtree, which may belong to the container user uid1000; they
   remain symlink-free and not group/world writable. Host uid1000 can therefore read the
   MFA key; that is an existing bootstrap property;
 - the registry configuration `/etc/capital-tracker/docker-config` is root-owned, holds no
-  `cli-plugins`, and names no plugin directory but the Snap one (below).
+  `cli-plugins`, and names no extra plugin directory (`cliPluginsExtraDirs`, below).
 
 The runner then runs from the checkout with a constructed environment and
 `DOCKER_CONFIG=/etc/capital-tracker/docker-config`, never root's general registry login.
-The clean PATH appends `/snap/docker/current/bin` for the native Snap client; on a Snap
-host the registry configuration names the exact standard `cliPluginsExtraDirs` path
-`/snap/docker/current/usr/libexec/docker/cli-plugins`, and the command verifies its
-root-managed `current` link, resolved plugin tree and native client. No global Docker
+The clean PATH holds only system directories. Docker Engine (the `docker-ce` packages)
+installs the Compose plugin in its root-owned system plugin directory, so the registry
+configuration names no `cliPluginsExtraDirs`, and the command refuses one. No global Docker
 override is installed. The pull agent makes most of these checks and runs the same runner
 from its own clone. The receipt's PostgreSQL image is the promoted derived-image digest; its
 official base digest and Dockerfile hash are separately reviewed source pins, not the
@@ -200,18 +199,13 @@ Registry login, once per server, as root:
 ```sh
 install -d -o root -g root -m 0755 /etc/capital-tracker
 install -d -o root -g root -m 0700 /etc/capital-tracker/docker-config
-# Only on a Snap Docker host, and only while the file does not exist yet:
-# the Compose plugin of the Snap, nothing else.
-config=/etc/capital-tracker/docker-config/config.json
-[ -e "$config" ] || printf '{"cliPluginsExtraDirs": ["/snap/docker/current/usr/libexec/docker/cli-plugins"]}\n' > "$config"
-chmod 600 "$config"
 ```
 
 Then log in for registry read access to the private GHCR packages (read:packages token
 only). The same command renews the token later; it keeps the file's other settings:
 
 ```sh
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/docker/current/bin \
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
 DOCKER_CONFIG=/etc/capital-tracker/docker-config docker login ghcr.io -u OWNER
 ```
 
@@ -279,13 +273,12 @@ exact promoted receipt commit and runs:
 scripts/manual-mvp-server-bootstrap.sh root POSTGRES_DIGEST /root/capital-release/COMMIT-RUN.json
 ```
 
-Fresh bootstrap uses only `/var/snap/docker/common/capital-tracker`, accessible to
-the existing strict Snap daemon. It rejects unsafe ancestors or a populated target
-before setup writes; the preserved old `/opt/capital-tracker/.env` and `.gitignore`
-are not moved, changed or required by the generated fresh runtime. The existing
-daemon and unrelated applications remain intact. Actual public bind and isolated
-native Compose lookup probes must pass separately before deployment; source checks
-alone do not prove host compatibility.
+Fresh bootstrap uses only `/var/lib/capital-tracker`. It rejects unsafe ancestors or a
+populated target before setup writes; the preserved old `/opt/capital-tracker/.env` and
+`.gitignore` are not moved, changed or required by the generated fresh runtime. The existing
+daemon and unrelated applications remain intact. Actual public bind and Compose lookup
+probes must pass separately before deployment; source checks alone do not prove host
+compatibility.
 
 The bootstrap account argument is explicitly `root`: it owns the runtime directory,
 `.env.release`, `.backup-key` and owner-password file. Only `.mfa-key` and `operator/`
@@ -322,6 +315,35 @@ verifies isolated restoration, runs explicit migrations, and provisions/ confirm
 through the real production CLIs. Password, enrollment URI and recovery codes remain
 only in protected server files. A failed fresh install preserves its created DB and stops
 applications; do not reset/remove it to force another fresh attempt.
+
+### Move from Snap Docker
+
+Earlier installations kept the runtime in `/var/snap/docker/common/capital-tracker`,
+because the Snap Docker daemon can bind only a few host folders. Docker Engine has no such
+limit. The tooling now uses only `/var/lib/capital-tracker` and refuses the Snap Compose
+plugin directory.
+
+These steps move only the host folder. Docker Engine keeps its volumes in its own data root
+(`/var/lib/docker`), so the daemon move must first copy every Snap volume into Docker Engine,
+including the database volume. Do not start these steps until Docker Engine runs
+`capital_tracker_db` on that copied volume with the owner data, and a scheduled backup on
+Docker Engine passed. If the volume is missing or empty, stop and restore it first, as the
+manual restore in "Existing deployment and recovery" describes.
+
+To move an existing installation, do these steps as root on the server before you remove the Snap:
+
+1. Stop the agent timer: `systemctl stop capital-tracker-deploy-agent.timer`. A pass that
+   started earlier keeps running, so wait until
+   `systemctl is-active capital-tracker-deploy-agent.service capital-tracker-backup.service`
+   shows `inactive` for both services.
+2. Copy the tree with its owners and modes: `cp -a /var/snap/docker/common/capital-tracker /var/lib/capital-tracker`.
+3. In `/var/lib/capital-tracker/.env.release`, change the `MFA_KEY_FILE` path to `/var/lib/capital-tracker/.mfa-key`.
+4. Remove `cliPluginsExtraDirs` from `/etc/capital-tracker/docker-config/config.json`.
+5. Install the agent and the backup units from the new commit.
+6. Recreate the running containers from the new folder with the restart command in "Operator access and restart".
+7. Start the timer again, and make sure that a backup and the next release pass.
+
+Keep the old folder until a deploy from the new folder passes. Removing the Snap deletes it.
 
 ## Existing deployment and recovery
 
@@ -403,7 +425,7 @@ bypassrls attribute, and no inherited membership. In the same transaction it gra
 data access `migrate.js` grants (below) on the current tables, so any backend start from then on
 works as it, including a release's recovery of the previous pair. It appends `DB_APP_USERNAME` and
 a generated `DB_APP_PASSWORD` to the private runtime file. The default file is
-`/var/snap/docker/common/capital-tracker/.env.release`; set `RELEASE_ROOT` or `RELEASE_RUNTIME_FILE`
+`/var/lib/capital-tracker/.env.release`; set `RELEASE_ROOT` or `RELEASE_RUNTIME_FILE`
 for another one. It prints no password and changes nothing when it refuses:
 - before the installation is activated (no `docker-compose.yml` in the release directory);
 - while a release or the daily backup holds the server lock;
@@ -469,8 +491,8 @@ Restart the installed existing project with its recorded project name and every 
 environment file, including `.env.images`:
 
 ```sh
-cd /var/snap/docker/common/capital-tracker
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/docker/current/bin \
+cd /var/lib/capital-tracker
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
 DOCKER_CONFIG=/etc/capital-tracker/docker-config \
 docker compose -p capital-tracker --env-file .env.release --env-file .env.images up -d --no-deps --wait backend frontend
 ```

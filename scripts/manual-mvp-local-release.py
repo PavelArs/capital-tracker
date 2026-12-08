@@ -40,7 +40,7 @@ MAX_TREE_ENTRIES = 100000
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RECEIPTS_DIR = pathlib.Path('/etc/capital-tracker/release-receipts')
 DOCKER_CONFIG_DIR = pathlib.Path('/etc/capital-tracker/docker-config')
-RUNTIME_DIR = pathlib.Path('/var/snap/docker/common/capital-tracker')
+RUNTIME_DIR = pathlib.Path('/var/lib/capital-tracker')
 RUNTIME_FILES = ('.env.release', '.backup-key')
 # Bootstrap gives the container user (uid 1000, `node`) its MFA key and the operator
 # output directory. Only these exact runtime paths may belong to that account; the
@@ -61,8 +61,7 @@ FILES = {
     'resume': 'scripts/manual-mvp-resume.py',
 }
 INSTALLATIONS = ('existing', 'fresh', 'resume-fresh', 'resume-activation')
-SAFE_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/docker/current/bin'
-SNAP_PLUGINS_DIR = pathlib.Path('/snap/docker/current/usr/libexec/docker/cli-plugins')
+SAFE_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
 GIT_TIMEOUT_SECONDS = 120
 
 COMMIT = re.compile(r'[a-f0-9]{40}')
@@ -363,41 +362,9 @@ def verify_checkout(receipt, config):
             check_pins(content, receipt)
 
 
-def check_snap_plugins(config):
-    """Allow only the root-managed Snap revision link, then verify its real tree."""
-    path = SNAP_PLUGINS_DIR
-    revision = path.parents[3]  # /snap/docker/current, the one system-managed link.
-    stop = pathlib.Path(config.stop_at) if config.stop_at is not None else pathlib.Path('/')
-    try:
-        chain = [path] + list(path.parents)
-        for component in chain:
-            info = os.lstat(component)
-            if component == revision and stat.S_ISLNK(info.st_mode):
-                if info.st_uid not in (0, config.owner_uid):
-                    raise Refusal('untrusted Snap revision owner')
-            else:
-                if not stat.S_ISDIR(info.st_mode):
-                    raise Refusal('untrusted Snap plugin ancestor')
-                _check_owner_and_mode(info, config.owner_uid)
-            if component == stop:
-                break
-        else:
-            raise Refusal('trusted boundary is not an ancestor')
-        check_trusted_tree(path.resolve(strict=True), config.owner_uid, config.stop_at)
-        native = (revision / 'bin/docker').resolve(strict=True)
-        info = os.lstat(native)
-        if not stat.S_ISREG(info.st_mode):
-            raise Refusal('untrusted native Snap client')
-        _check_owner_and_mode(info, config.owner_uid)
-        _check_ancestors(native, config.owner_uid, config.stop_at)
-    except OSError as error:
-        raise Refusal('trusted Snap plugins unavailable') from error
-
-
 def check_registry_config(config):
     # Never use root's general registry login or plugins from the private config.
-    if os.path.lexists(str(SNAP_PLUGINS_DIR.parents[3] / 'bin/docker')):
-        check_snap_plugins(config)
+    # Compose comes only from Docker Engine's root-owned system plugin directory.
     if not os.path.lexists(str(config.docker_config_dir)):
         return
     check_trusted_tree(config.docker_config_dir, config.owner_uid, config.stop_at)
@@ -408,9 +375,7 @@ def check_registry_config(config):
         _, content = check_trusted_file(settings, config.owner_uid, config.stop_at)
         value = parse_json(content)
         if 'cliPluginsExtraDirs' in value:
-            if value['cliPluginsExtraDirs'] != [str(SNAP_PLUGINS_DIR)]:
-                raise Refusal('unapproved extra CLI plugin directory')
-            check_snap_plugins(config)
+            raise Refusal('unapproved extra CLI plugin directory')
 
 
 def check_runtime(receipt, config):

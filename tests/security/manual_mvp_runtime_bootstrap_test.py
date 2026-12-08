@@ -1,4 +1,4 @@
-"""MVP-007: fresh Docker Snap bootstrap with real disposable filesystem checks.
+"""MVP-007: fresh Docker Engine bootstrap with real disposable filesystem checks.
 
 Only the script copy redirects fixed system paths and trusted root uid. Commands
 and chown requests are recorded; no root, Docker, network or system writes occur.
@@ -74,16 +74,16 @@ pwd.getpwnam = lambda account: types.SimpleNamespace(pw_uid=0 if account == 'roo
 '''
 
 
-class SnapBootstrapProcessAcceptance(unittest.TestCase):
+class RuntimeBootstrapProcessAcceptance(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.base = pathlib.Path(self.temp.name).resolve()
         self.server = self.base / "server"
-        self.runtime = self.server / "var/snap/docker/common/capital-tracker"
+        self.runtime = self.server / "var/lib/capital-tracker"
         self.ancestor = self.runtime.parent
         self.ancestor.mkdir(parents=True)
         self.server.chmod(0o755)
-        for path in (self.server / "var", self.server / "var/snap", self.server / "var/snap/docker", self.ancestor):
+        for path in (self.server / "var", self.ancestor):
             path.chmod(0o755)
         self.legacy = self.server / "opt/capital-tracker"
         self.legacy.mkdir(parents=True)
@@ -116,7 +116,7 @@ class SnapBootstrapProcessAcceptance(unittest.TestCase):
 
     def run_bootstrap(self, *, real_root_uid=False, account="root"):
         source = (REPO / "scripts/manual-mvp-server-bootstrap.sh").read_text()
-        for path in ("/var/snap/docker/common", "/opt/capital-tracker", "/etc/nginx", "/etc/letsencrypt", "/etc/capital-tracker"):
+        for path in ("/var/lib/capital-tracker", "/opt/capital-tracker", "/etc/nginx", "/etc/letsencrypt", "/etc/capital-tracker"):
             source = source.replace(path, str(self.server) + path)
         source = re.sub(r"^PATH=.*$", "PATH=" + str(self.bin) + ":/usr/bin:/bin", source, flags=re.MULTILINE)
         source = source.replace("/usr/bin/python3", sys.executable)
@@ -146,10 +146,10 @@ class SnapBootstrapProcessAcceptance(unittest.TestCase):
         self.assertEqual(self.site.read_bytes(), b"inactive vhost preserved\n")
         self.assert_legacy_preserved()
 
-    def test_fresh_fixed_snap_runtime_and_mfa_bind_preserve_legacy_bytes(self):
+    def test_fresh_fixed_runtime_and_mfa_bind_preserve_legacy_bytes(self):
         result = self.run_bootstrap()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue(self.runtime.is_dir(), "bootstrap must use the Docker Snap managed root")
+        self.assertTrue(self.runtime.is_dir(), "bootstrap must use the fixed managed root")
         self.assert_legacy_preserved()
         self.assertEqual(self.runtime.stat().st_mode & 0o777, 0o700)
         for name in (".env.release", ".backup-key", ".mfa-key", ".owner-password.json"):
@@ -167,8 +167,8 @@ class SnapBootstrapProcessAcceptance(unittest.TestCase):
             self.assertIn(command[command.index("-o") + 1], (identity, "0") if identity == "root" else (identity,))
             self.assertIn(command[command.index("-g") + 1], (identity, "0") if identity == "root" else (identity,))
 
-    def test_symlinked_snap_ancestor_refuses_before_install_or_nginx(self):
-        moved = self.ancestor.with_name("common-real")
+    def test_symlinked_runtime_ancestor_refuses_before_install_or_nginx(self):
+        moved = self.ancestor.with_name("lib-real")
         self.ancestor.rename(moved)
         self.ancestor.symlink_to(moved, target_is_directory=True)
         self.assert_before_mutation_refusal(self.run_bootstrap())
@@ -176,7 +176,7 @@ class SnapBootstrapProcessAcceptance(unittest.TestCase):
     def test_deployment_account_refuses_before_install_or_nginx(self):
         self.assert_before_mutation_refusal(self.run_bootstrap(account="capital-release"))
 
-    def test_group_writable_snap_ancestor_refuses_before_install_or_nginx(self):
+    def test_group_writable_runtime_ancestor_refuses_before_install_or_nginx(self):
         self.ancestor.chmod(0o775)
         self.assert_before_mutation_refusal(self.run_bootstrap())
 

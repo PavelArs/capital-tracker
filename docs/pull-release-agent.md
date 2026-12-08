@@ -80,16 +80,15 @@ only change the application. Keep two-factor authentication on that account and 
 required reviewer on `production`.
 
 Before the runner starts, the agent makes most of the local release's checks: the runtime
-directory `/var/snap/docker/common/capital-tracker` is root-owned without symlinks or
+directory `/var/lib/capital-tracker` is root-owned without symlinks or
 group/world-writable entries (`.mfa-key` and `operator/` may belong to uid 1000),
 `.env.release` and `.backup-key` are root-owned regular files, and the dedicated registry
-configuration `/etc/capital-tracker/docker-config` has no plugins of its own. The runner
+configuration `/etc/capital-tracker/docker-config` has no plugins or extra plugin directories. The runner
 gets a fixed environment (`DOCKER_CONFIG`, `RELEASE_*`, a clean `PATH`) and the compose
 file of the approved commit. If the daily backup holds the server lock, the agent waits
 for it instead of failing, with one 40-minute budget counted from its first wait: deploy
 starts within about 40 minutes of that (preflight included) or the release is refused.
-Two of the local release's checks are left out: the Snap Docker plugin tree (read-only Snap files
-that only snapd changes) and the content of the PostgreSQL pins (only read for a
+One of the local release's checks is left out: the content of the PostgreSQL pins (only read for a
 `resume-fresh` installation, which the agent refuses).
 
 In `active` mode the agent reports on the commit as the status `production-release`:

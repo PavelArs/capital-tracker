@@ -70,10 +70,9 @@ MODES = ('observe', 'active')
 CONFIG_FILE = pathlib.Path('/etc/capital-tracker/deploy-agent.json')
 TOKEN_FILE = pathlib.Path('/etc/capital-tracker/deploy-agent.token')
 STATE_DIR = pathlib.Path('/var/lib/capital-tracker-agent')
-RUNTIME_DIR = pathlib.Path('/var/snap/docker/common/capital-tracker')
+RUNTIME_DIR = pathlib.Path('/var/lib/capital-tracker')
 DOCKER_CONFIG_DIR = pathlib.Path('/etc/capital-tracker/docker-config')
-SNAP_PLUGINS_DIR = '/snap/docker/current/usr/libexec/docker/cli-plugins'
-SAFE_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/docker/current/bin'
+SAFE_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
 RUNTIME_FILES = ('.env.release', '.backup-key')
 # Bootstrap gives the container user (uid 1000) its MFA key and the operator directory.
 APPLICATION_UID = 1000
@@ -567,7 +566,7 @@ def check_runtime(cfg):
         settings = cfg.docker_config_dir / 'config.json'
         if os.path.lexists(str(settings)):
             value = parse_json(read_trusted_file(settings, cfg))
-            if value.get('cliPluginsExtraDirs', [SNAP_PLUGINS_DIR]) != [SNAP_PLUGINS_DIR]:
+            if 'cliPluginsExtraDirs' in value:
                 raise Refusal('unapproved extra CLI plugin directory')
 
 

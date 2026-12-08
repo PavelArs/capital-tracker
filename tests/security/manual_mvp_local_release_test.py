@@ -131,7 +131,7 @@ class LocalReleaseFlow(unittest.TestCase):
         self.assertEqual(argv, ["/bin/bash", str(self.server.checkout / "scripts/manual-mvp-inventory.sh")])
         self.assertEqual(set(environment), {"PATH", "HOME", "LANG", "LC_ALL", "DOCKER_CONFIG", "RELEASE_ROOT"})
         self.assertEqual(environment["RELEASE_ROOT"], str(self.server.runtime))
-        self.assertTrue(environment["PATH"].endswith(":/snap/docker/current/bin"))
+        self.assertEqual(environment["PATH"], "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 
     def test_release_runs_preflight_then_deploy_with_receipt_values_and_a_clean_environment(self):
         receipt = self.server.receipt()
@@ -566,41 +566,22 @@ class TrustedFileAcceptance(unittest.TestCase):
             self.assertRaises(local.Refusal, local.check_trusted_file, file, os.getuid(), root)
 
 
-class SnapPluginBoundary(unittest.TestCase):
-    def test_only_root_managed_current_link_and_trusted_resolved_tree_are_allowed(self):
+class RegistryPluginBoundary(unittest.TestCase):
+    def test_registry_config_allows_auth_only_and_refuses_any_plugin_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory).resolve()
-            revision = root / "snap/docker/3613"
-            plugins = revision / "usr/libexec/docker/cli-plugins"
-            plugins.mkdir(parents=True)
-            (plugins / "docker-compose").write_text("synthetic native plugin")
-            (revision / "bin").mkdir()
-            (revision / "bin/docker").write_text("synthetic native client")
-            current = revision.with_name("current")
-            current.symlink_to(revision, target_is_directory=True)
             config_dir = root / "config"
             config_dir.mkdir()
-            fixed = current / "usr/libexec/docker/cli-plugins"
             settings = config_dir / "config.json"
-            settings.write_text(json.dumps({"cliPluginsExtraDirs": [str(fixed)], "auths": {"ghcr.io": {"auth": "synthetic"}}}))
+            settings.write_text(json.dumps({"auths": {"ghcr.io": {"auth": "synthetic"}}}))
             config = local.Config(root / "checkout", docker_config_dir=config_dir, owner_uid=os.getuid(), stop_at=root)
-            with mock.patch.object(local, "SNAP_PLUGINS_DIR", fixed):
-                local.check_registry_config(config)
-                plugins.chmod(0o777)
-                self.assertRaises(local.Refusal, local.check_registry_config, config)
-                plugins.chmod(0o755)
-                native = revision / "bin/docker"
-                native.chmod(0o666)
-                self.assertRaises(local.Refusal, local.check_registry_config, config)
-                native.chmod(0o644)
-                config_dir.joinpath("cli-plugins").mkdir()
-                self.assertRaises(local.Refusal, local.check_registry_config, config)
-                config_dir.joinpath("cli-plugins").rmdir()
-                actual = revision / "usr/libexec"
-                renamed = actual.with_name("actual-libexec")
-                actual.rename(renamed)
-                actual.symlink_to(renamed, target_is_directory=True)
-                self.assertRaises(local.Refusal, local.check_registry_config, config)
+            local.check_registry_config(config)
+            # The old Snap Compose directory is refused like any other extra directory.
+            settings.write_text(json.dumps({"cliPluginsExtraDirs": ["/snap/docker/current/usr/libexec/docker/cli-plugins"]}))
+            self.assertRaises(local.Refusal, local.check_registry_config, config)
+            settings.write_text(json.dumps({"auths": {}}))
+            config_dir.joinpath("cli-plugins").mkdir()
+            self.assertRaises(local.Refusal, local.check_registry_config, config)
 
 
 if __name__ == "__main__":
