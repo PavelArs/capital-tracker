@@ -321,10 +321,21 @@ applications; do not reset/remove it to force another fresh attempt.
 Earlier installations kept the runtime in `/var/snap/docker/common/capital-tracker`,
 because the Snap Docker daemon can bind only a few host folders. Docker Engine has no such
 limit. The tooling now uses only `/var/lib/capital-tracker` and refuses the Snap Compose
-plugin directory. To move an existing installation, do these steps as root on the server
-before you remove the Snap:
+plugin directory.
 
-1. Stop the agent timer: `systemctl stop capital-tracker-deploy-agent.timer`.
+These steps move only the host folder. Docker Engine keeps its volumes in its own data root
+(`/var/lib/docker`), so the daemon move must first copy every Snap volume into Docker Engine,
+including the database volume. Do not start these steps until Docker Engine runs
+`capital_tracker_db` on that copied volume with the owner data, and a scheduled backup on
+Docker Engine passed. If the volume is missing or empty, stop and restore it first, as the
+manual restore in "Existing deployment and recovery" describes.
+
+To move an existing installation, do these steps as root on the server before you remove the Snap:
+
+1. Stop the agent timer: `systemctl stop capital-tracker-deploy-agent.timer`. A pass that
+   started earlier keeps running, so wait until
+   `systemctl is-active capital-tracker-deploy-agent.service capital-tracker-backup.service`
+   shows `inactive` for both services.
 2. Copy the tree with its owners and modes: `cp -a /var/snap/docker/common/capital-tracker /var/lib/capital-tracker`.
 3. In `/var/lib/capital-tracker/.env.release`, change the `MFA_KEY_FILE` path to `/var/lib/capital-tracker/.mfa-key`.
 4. Remove `cliPluginsExtraDirs` from `/etc/capital-tracker/docker-config/config.json`.
