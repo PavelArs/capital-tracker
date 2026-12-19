@@ -12,7 +12,7 @@ import { Banner } from '@/ui/Banner';
 import { Button } from '@/ui/Button';
 import { DrawerFooter } from '@/ui/Drawer';
 import { Field } from '@/ui/Field';
-import { Affix, Input, Select, Textarea } from '@/ui/inputs';
+import { Affix, NumberInput, Select, Textarea } from '@/ui/inputs';
 import { OptionGrid, OptionTile } from '@/ui/OptionTile';
 import { SegmentedControl } from '@/ui/SegmentedControl';
 import { Toggle } from '@/ui/Toggle';
@@ -882,12 +882,11 @@ function PriceFields({ id, operation, draft, change, errorOf, leave }: PartProps
         >
           {(control) => (
             <Affix suffix={draft.currency}>
-              <Input
+              <NumberInput
                 {...control}
-                numeric
                 placeholder="0.00"
                 value={draft.amount}
-                onChange={(event) => change({ amount: event.target.value })}
+                onValueChange={(value) => change({ amount: value })}
                 onBlur={leave('amount')}
               />
             </Affix>
@@ -915,12 +914,11 @@ function PriceFields({ id, operation, draft, change, errorOf, leave }: PartProps
         >
           {(control) => (
             <Affix suffix={`${draft.currency} per 1 USD`} wide>
-              <Input
+              <NumberInput
                 {...control}
-                numeric
                 placeholder="Bank of Russia rate"
                 value={draft.rate}
-                onChange={(event) => change({ rate: event.target.value })}
+                onValueChange={(value) => change({ rate: value })}
                 onBlur={leave('rate')}
               />
             </Affix>
@@ -1138,12 +1136,11 @@ function ValueField({ id, operation, draft, change, errorOf, leave }: PartProps)
       >
         {(control) => (
           <Affix suffix="USD">
-            <Input
+            <NumberInput
               {...control}
-              numeric
               placeholder="0.00"
               value={shownValue(draft)}
-              onChange={(event) => change({ value: event.target.value, offered: false })}
+              onValueChange={(value) => change({ value: value, offered: false })}
               onBlur={leave('value')}
             />
           </Affix>

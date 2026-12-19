@@ -12,7 +12,7 @@ import { Chip, ChipGroup } from '@/ui/Chip';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { type FieldControl, Field as FormField } from '@/ui/Field';
 import { FormDialog, hasProblems, type Problems, useShownProblem } from '@/ui/FormDialog';
-import { Affix, Input } from '@/ui/inputs';
+import { Affix, Input, NumberInput } from '@/ui/inputs';
 import { SegmentedControl } from '@/ui/SegmentedControl';
 import { requestFailure } from '@/utils/request-failure';
 import { useAttempt } from '../accounting/feedback';
@@ -373,13 +373,12 @@ export function GoalDialog({
         <Field label="Sum to reach" name="target" hint={portfolioHint(plan.preview, currency)}>
           {(control) => (
             <Affix suffix={currency}>
-              <Input
+              <NumberInput
                 {...control}
-                numeric
                 value={target}
                 autoComplete="off"
                 placeholder="0"
-                onChange={(event) => setTarget(event.target.value)}
+                onValueChange={setTarget}
               />
             </Affix>
           )}
@@ -416,13 +415,7 @@ export function GoalDialog({
             </ChipGroup>
             <div className="goal-rate__input">
               <Affix suffix="%">
-                <Input
-                  {...control}
-                  numeric
-                  value={rate}
-                  autoComplete="off"
-                  onChange={(event) => setRate(event.target.value)}
-                />
+                <NumberInput {...control} value={rate} autoComplete="off" onValueChange={setRate} />
               </Affix>
             </div>
           </div>
@@ -431,13 +424,12 @@ export function GoalDialog({
       <Field label="You put in a month" optional name="monthly">
         {(control) => (
           <Affix suffix={currency}>
-            <Input
+            <NumberInput
               {...control}
-              numeric
               value={monthly}
               autoComplete="off"
               placeholder="0"
-              onChange={(event) => setMonthly(event.target.value)}
+              onValueChange={setMonthly}
             />
           </Affix>
         )}

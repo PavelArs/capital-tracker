@@ -6,7 +6,7 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { Banner } from '@/ui/Banner';
 import { Button } from '@/ui/Button';
 import { Field } from '@/ui/Field';
-import { Affix, Input, Select, Textarea } from '@/ui/inputs';
+import { Affix, Input, NumberInput, Select, Textarea } from '@/ui/inputs';
 import { ModalBody, ModalFooter, ModalHeader } from '@/ui/Modal';
 import { SegmentedControl } from '@/ui/SegmentedControl';
 import { dayText } from '@/utils/dates';
@@ -297,12 +297,11 @@ export default function ConvertForm({
                   Amount given
                 </label>
                 <Affix suffix={entry.from}>
-                  <Input
+                  <NumberInput
                     id={`${id}-amount`}
-                    numeric
                     placeholder="0.00"
                     value={entry.amount}
-                    onChange={(event) => update({ amount: event.target.value })}
+                    onValueChange={(value) => update({ amount: value })}
                     onBlur={leave('amount')}
                     {...(over
                       ? { 'aria-invalid': true, 'aria-describedby': `${id}-available` }
@@ -332,12 +331,11 @@ export default function ConvertForm({
                   Amount received
                 </label>
                 <Affix suffix={entry.to}>
-                  <Input
+                  <NumberInput
                     id={`${id}-received`}
-                    numeric
                     placeholder="0.00"
                     value={entry.received}
-                    onChange={(event) => update({ received: event.target.value })}
+                    onValueChange={(value) => update({ received: value })}
                     onBlur={leave('received')}
                     {...invalid(id, found, 'received')}
                   />

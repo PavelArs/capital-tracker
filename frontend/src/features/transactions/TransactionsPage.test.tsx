@@ -1960,7 +1960,7 @@ describe('classify-chain-transactions (M12)', () => {
     const { user, drawer } = await openRow(0, 'Incoming transaction · BTC');
     await user.click(within(drawer).getByRole('button', { name: 'Income' }));
     const value = within(drawer).getByLabelText('Value at the time');
-    expect(value).toHaveValue('1234.57');
+    expect(value).toHaveValue('1,234.57');
     expect(drawer).toHaveTextContent('valued at its latest stored price (');
     await user.click(within(drawer).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(classify).toHaveBeenCalledTimes(1));
@@ -2025,16 +2025,17 @@ describe('classify-chain-transactions (M12)', () => {
     expect(within(drawer).getByLabelText('Value at the time (optional)')).toHaveValue('');
   });
 
+  // The field shows the offered decimal with a comma between thousands, every digit kept.
   it.each([
-    ['0.0000000000001', '0.0000000000001'],
-    ['0.99996', '1'],
-    ['1000000000000000000000', '1000000000000000000000.00'],
-    [`${'9'.repeat(48)}.999`, ''],
-    [`${'9'.repeat(48)}.001`, `${'9'.repeat(48)}.00`],
-    ['0.00000000000000000000000000000049', ''],
+    ['0.0000000000001', '0.0000000000001', '0.0000000000001'],
+    ['0.99996', '1', '1'],
+    ['1000000000000000000000', '1000000000000000000000.00', '1,000,000,000,000,000,000,000.00'],
+    [`${'9'.repeat(48)}.999`, '', ''],
+    [`${'9'.repeat(48)}.001`, `${'9'.repeat(48)}.00`, `${'999,'.repeat(15)}999.00`],
+    ['0.00000000000000000000000000000049', '', ''],
   ])(
     'CLS-MARKET-VALUE: a market value of %s is offered as plain decimal text %s',
-    async (market, offered) => {
+    async (market, _offered, shown) => {
       const unpriced = chainOperation(11, {
         occurredAt: '2025-06-20T08:05:00.000Z',
         estimatedValueUsd: null,
@@ -2044,7 +2045,7 @@ describe('classify-chain-transactions (M12)', () => {
       vi.spyOn(operationsApi, 'list').mockResolvedValue(list([unpriced]));
       const { user, drawer } = await openRow(0, 'Incoming transaction · BTC');
       await user.click(within(drawer).getByRole('button', { name: 'Income' }));
-      expect(within(drawer).getByLabelText('Value at the time')).toHaveValue(offered);
+      expect(within(drawer).getByLabelText('Value at the time')).toHaveValue(shown);
     },
   );
 
@@ -2081,7 +2082,7 @@ describe('classify-chain-transactions (M12)', () => {
       'aria-pressed',
       'true',
     );
-    expect(within(drawer).getByLabelText('You paid')).toHaveValue('1000');
+    expect(within(drawer).getByLabelText('You paid')).toHaveValue('1,000');
     await user.click(within(drawer).getByRole('button', { name: 'Later' }));
     await user.click(within(drawer).getByRole('button', { name: 'Hide from calculations' }));
     await waitFor(() => expect(classify).toHaveBeenCalledTimes(1));

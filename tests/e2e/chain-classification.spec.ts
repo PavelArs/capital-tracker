@@ -199,7 +199,7 @@ test('CLS-UI: owner classifies a blockchain receipt as a buy, hides a payment, a
   ).toHaveText('From the exchange');
   await bought.getByRole('button', { name: 'Change classification' }).click();
   await expect(bought.getByRole('button', { name: 'Buy' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(bought.getByLabel('You paid')).toHaveValue('1000');
+  await expect(bought.getByLabel('You paid')).toHaveValue('1,000');
   await bought.getByRole('button', { name: 'Income' }).click();
   await bought.getByLabel('Value at the time').fill('900');
   await bought.getByRole('button', { name: 'Save' }).click();

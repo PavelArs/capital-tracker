@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { caretAt, editNumber, groupThousands, readPasted } from './number-text';
+
+describe('number-text: plain decimals for amount fields', () => {
+  it('NUM-GROUP: groups the whole part only, and leaves other text as it is', () => {
+    expect(groupThousands('')).toBe('');
+    expect(groupThousands('999')).toBe('999');
+    expect(groupThousands('1000')).toBe('1,000');
+    expect(groupThousands('1234567.8912')).toBe('1,234,567.8912');
+    expect(groupThousands('-1234.')).toBe('-1,234.');
+    expect(groupThousands('0.000001')).toBe('0.000001');
+    expect(groupThousands('n/a')).toBe('n/a');
+  });
+
+  it('NUM-CARET: places the caret after a count of plain characters, before a comma', () => {
+    expect(caretAt('12,000', 0)).toBe(0);
+    expect(caretAt('12,000', 2)).toBe(2);
+    expect(caretAt('12,000', 3)).toBe(4);
+    expect(caretAt('-1,234', 1)).toBe(1);
+    expect(caretAt('1,234', 9)).toBe(5);
+  });
+
+  it('NUM-PASTE: reads either mark as the decimal point', () => {
+    expect(readPasted('1 234,56')).toBe('1234.56');
+    expect(readPasted('1\u00a0234,56')).toBe('1234.56');
+    expect(readPasted('1.234,56')).toBe('1234.56');
+    expect(readPasted('1,234.56')).toBe('1234.56');
+    expect(readPasted('1,234,567')).toBe('1234567');
+    expect(readPasted('1.234.567')).toBe('1234567');
+    expect(readPasted('0,5')).toBe('0.5');
+    expect(readPasted('12,5')).toBe('12.5');
+    expect(readPasted('1234,567')).toBe('1234.567');
+    expect(readPasted('1,500')).toBe('1500');
+    expect(readPasted('\u22120,5 %')).toBe('-0.5');
+  });
+
+  it('NUM-POINT: a typed comma is the decimal point; a second point is not typed', () => {
+    expect(editNumber('1', '1,', 2)).toEqual({ value: '1.', caret: 2 });
+    expect(editNumber('', ',', 1)).toEqual({ value: '0.', caret: 2 });
+    expect(editNumber('1.5', '1.5,', 4)).toEqual({ value: '1.5', caret: 3 });
+    // The point typed before the existing one is the one left out.
+    expect(editNumber('15.5', '1.5.5', 2)).toEqual({ value: '15.5', caret: 1 });
+  });
+
+  it('NUM-CARET: an edit inside grouped text keeps the caret beside it', () => {
+    expect(editNumber('1,000', '12,000', 2)).toEqual({ value: '12000', caret: 2 });
+    expect(editNumber('1,000', '1,5000', 3)).toEqual({ value: '15000', caret: 2 });
+    expect(editNumber('1,234', '1234', 1)).toEqual({ value: '234', caret: 0 });
+    expect(editNumber('1,234', '1234', 1, { forward: true })).toEqual({ value: '134', caret: 1 });
+    expect(editNumber('1,111', '1,11', 4)).toEqual({ value: '111', caret: 3 });
+    expect(editNumber('12,345', '15', 1)).toEqual({ value: '15', caret: 1 });
+  });
+
+  it('NUM-PASTE: a paste over a selection replaces just that selection', () => {
+    // "1" selected whole and "1,500" pasted: without the selection start the common "1"
+    // would hide that the comma came with the paste.
+    expect(editNumber('1', '1,500', 5, { from: 0 })).toEqual({ value: '1500', caret: 4 });
+    expect(editNumber('1,000', '1,0002,5', 8)).toEqual({ value: '10002.5', caret: 7 });
+  });
+
+  it('NUM-ONLY-NUMBER: drops what is not part of a number; a minus only when signed', () => {
+    expect(editNumber('12', '12a', 3)).toEqual({ value: '12', caret: 2 });
+    expect(editNumber('', '-', 1)).toEqual({ value: '', caret: 0 });
+    expect(editNumber('', '-', 1, { signed: true })).toEqual({ value: '-', caret: 1 });
+    expect(editNumber('5', '5-', 2, { signed: true })).toEqual({ value: '5', caret: 1 });
+    expect(editNumber('-', '-,', 2, { signed: true })).toEqual({ value: '-0.', caret: 3 });
+  });
+
+  it('reads the whole text again when the end changed too (an undo, a script)', () => {
+    expect(editNumber('1,234', '9 876,5', 3)).toEqual({ value: '9876.5', caret: 6 });
+  });
+});

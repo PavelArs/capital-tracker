@@ -16,7 +16,7 @@ import { Banner } from '@/ui/Banner';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Field } from '@/ui/Field';
-import { Affix, Input } from '@/ui/inputs';
+import { Affix, Input, NumberInput } from '@/ui/inputs';
 import Modal, { ModalBody, ModalFooter, ModalHeader } from '@/ui/Modal';
 import { SegmentedControl } from '@/ui/SegmentedControl';
 import { moscowDate } from '@/utils/dates';
@@ -390,25 +390,21 @@ export default function AddBrokerDialog({ onClose, onAdded, steps, onBack, initi
                         onBlur={leave(field('ticker'))}
                         {...invalid(field('ticker'), `${id}-positions-error`)}
                       />
-                      <Input
+                      <NumberInput
                         aria-label={`Quantity ${row}`}
-                        numeric
                         placeholder="0"
                         value={position.quantity}
                         disabled={disabled}
-                        onChange={(event) =>
-                          updatePosition(index, { quantity: event.target.value })
-                        }
+                        onValueChange={(value) => updatePosition(index, { quantity: value })}
                         onBlur={leave(field('quantity'))}
                         {...invalid(field('quantity'), `${id}-positions-error`)}
                       />
-                      <Input
+                      <NumberInput
                         aria-label={`Price ${row}`}
-                        numeric
                         placeholder="0"
                         value={position.price}
                         disabled={disabled}
-                        onChange={(event) => updatePosition(index, { price: event.target.value })}
+                        onValueChange={(value) => updatePosition(index, { price: value })}
                         onBlur={leave(field('price'))}
                         {...invalid(field('price'), `${id}-positions-error`)}
                       />
@@ -441,13 +437,12 @@ export default function AddBrokerDialog({ onClose, onAdded, steps, onBack, initi
             >
               {(control) => (
                 <Affix suffix={entry.currency}>
-                  <Input
+                  <NumberInput
                     {...control}
-                    numeric
                     placeholder="0"
                     value={entry.cash}
                     disabled={disabled}
-                    onChange={(event) => update({ cash: event.target.value })}
+                    onValueChange={(value) => update({ cash: value })}
                     onBlur={leave('cash')}
                   />
                 </Affix>

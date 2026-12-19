@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Field } from './Field';
-import { Input } from './inputs';
+import { Input, NumberInput } from './inputs';
 
 afterEach(cleanup);
 
@@ -23,7 +23,7 @@ describe('Field', () => {
   it('once wrong, marks the control invalid and shows the error in place of the hint', () => {
     render(
       <Field id="goal-target" label="Target" hint="In USD." error="Enter an amount above 0.">
-        {(control) => <Input numeric {...control} />}
+        {(control) => <NumberInput {...control} value="" />}
       </Field>,
     );
     const input = screen.getByRole('textbox', { name: 'Target' });

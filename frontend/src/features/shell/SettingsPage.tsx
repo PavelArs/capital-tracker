@@ -10,7 +10,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Button, ButtonLink } from '@/ui/Button';
 import { Card, CardHeader } from '@/ui/Card';
-import { Affix, Input } from '@/ui/inputs';
+import { Affix, NumberInput } from '@/ui/inputs';
 import { SegmentedControl } from '@/ui/SegmentedControl';
 import { SettingRow } from '@/ui/SettingRow';
 import { dayText } from '@/utils/dates';
@@ -244,18 +244,16 @@ function DustThreshold() {
           <>
             <div style={{ width: '9.5rem' }}>
               <Affix suffix="USD">
-                <Input
+                <NumberInput
                   id="settings-dust"
-                  numeric
-                  type="text"
                   placeholder="Off"
                   autoComplete="off"
                   value={text}
                   disabled={disabled}
                   aria-invalid={state === 'invalid' || undefined}
                   aria-describedby="settings-dust-hint"
-                  onChange={(event) => {
-                    setText(event.target.value);
+                  onValueChange={(value) => {
+                    setText(value);
                     if (state !== 'saving') setState('ready');
                   }}
                 />

@@ -17,7 +17,7 @@ import { Chip, ChipGroup } from '@/ui/Chip';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Field, type FieldControl } from '@/ui/Field';
 import { FormDialog, hasProblems, type Problems, useShownProblem } from '@/ui/FormDialog';
-import { Affix, Input, Select } from '@/ui/inputs';
+import { Affix, Input, NumberInput, Select } from '@/ui/inputs';
 import { SegmentedControl } from '@/ui/SegmentedControl';
 import { Toggle } from '@/ui/Toggle';
 import { requestFailure } from '@/utils/request-failure';
@@ -117,12 +117,19 @@ function Text({
   return (
     <FormField label={label} hint={hint} name={name}>
       {(control) => {
-        const input = (
+        const input = numeric ? (
+          <NumberInput
+            {...control}
+            value={value}
+            autoComplete="off"
+            placeholder={placeholder}
+            onValueChange={onChange}
+          />
+        ) : (
           <Input
             {...control}
             value={value}
             autoComplete="off"
-            numeric={numeric}
             maxLength={maxLength}
             placeholder={placeholder}
             onChange={(event) => onChange(event.target.value)}
