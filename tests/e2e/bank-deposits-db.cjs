@@ -2,7 +2,8 @@
 // bank-deposits (DEP-ACCRUAL, DEP-CHECK) against fresh synthetic PostgreSQL: a deposit entered
 // once earns computed interest, is worth its balance in USD, EUR and RUB at the Bank of Russia
 // rate of the day, refuses movements it could not have had, and compares a balance read in the
-// bank's app with the computed one. All data is synthetic.
+// bank's app with the computed one. A deposit is closed, or opens a new one with its money,
+// in one command (DEP-CLOSE, DEP-MOVE). All data is synthetic.
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -525,6 +526,219 @@ async function movements(db, service, owner, other, ids) {
   );
   assert.equal(removed.status, 'matured');
   console.log('PASS DEP-MOVEMENT-DEPENDS');
+}
+
+async function closing(db, service, owner, other) {
+  stage = 'DEP-CLOSE-AFTER-TERM the money of a deposit whose term ended waits in it until taken out';
+  // 12% on 100000 RUB from 1 July to 1 October, paid monthly: 3024.66 interest due at the end.
+  const paying = await service.create(owner, { ...savings, name: 'Closing A' });
+  const part = await service.addMovement(owner, paying.id, {
+    date: '2026-10-02',
+    kind: 'withdrawal',
+    amount: '40000',
+  });
+  assert.equal(part.status, 'matured', 'Part of the money taken out after the term');
+  assert.equal(part.principal, '60000.00');
+  assert.equal(part.balance, '63024.66', 'No interest after the end date');
+  console.log('PASS DEP-CLOSE-AFTER-TERM');
+
+  stage = 'DEP-CLOSE one command takes everything left out and keeps the deposit as closed history';
+  const requestId = randomUUID();
+  const closed = await service.close(owner, paying.id, { requestId, date: '2026-10-05' });
+  assert.equal(closed.status, 'closed');
+  assert.equal(closed.closedOn, '2026-10-05');
+  assert.deepEqual([closed.balance, closed.principal, closed.due], ['0.00', '0.00', '0.00']);
+  assert.equal(closed.interestPaidOut, '3024.66');
+  assert.deepEqual(
+    closed.movements.slice(-2).map(({ date, kind, amount }) => [date, kind, amount]),
+    [
+      ['2026-10-05', 'withdrawal', '60000.00'],
+      ['2026-10-05', 'interest-payout', '3024.66'],
+    ],
+    'The money, then the interest still due',
+  );
+  const again = await service.close(owner, paying.id, { requestId, date: '2026-10-05' });
+  assert.equal(again.movements.length, closed.movements.length, 'A retry records nothing more');
+  await rejected(() => service.close(owner, paying.id, { requestId, date: '2026-10-06' }), 409);
+  await rejected(
+    () => service.close(owner, paying.id, { requestId: randomUUID(), date: '2026-10-06' }),
+    409,
+  );
+  const listed = await service.list(owner, '2026-10-05');
+  const kept = listed.items.find((item) => item.id === paying.id);
+  assert.equal(kept.status, 'closed', 'A closed deposit stays listed');
+  // The dollar rates were removed by an earlier stage of this database: rubles and euros say it.
+  assert.deepEqual([kept.values.RUB, kept.values.EUR], ['0.00', '0.00']);
+  assert.deepEqual(listed.totals, { USD: '0.00', EUR: '0.00', RUB: '0.00' }, 'It counts nothing');
+  const events = await db.query(
+    `SELECT kind, "movementKind", amount::text AS amount FROM bank_deposit_events
+      WHERE "depositId"=$1 AND version > 1 ORDER BY version`,
+    [paying.id],
+  );
+  assert.deepEqual(
+    events.map((row) => [row.kind, row.movementKind, row.amount]),
+    [
+      ['movement-added', 'withdrawal', '40000.00'],
+      ['movement-added', 'withdrawal', '60000.00'],
+      ['movement-added', 'interest-payout', '3024.66'],
+    ],
+    'History lists what the close recorded',
+  );
+  // Removing what a close recorded retires its request: a late retry cannot record it again.
+  const leg = closed.movements.find((movement) => movement.amount === '60000.00');
+  const reopened = await service.removeMovement(owner, paying.id, leg.id);
+  assert.equal(reopened.status, 'matured');
+  await rejected(() => service.close(owner, paying.id, { requestId, date: '2026-10-05' }), 409);
+  const again2 = await service.close(owner, paying.id, { requestId: randomUUID(), date: '2026-10-05' });
+  assert.deepEqual([again2.status, again2.balance], ['closed', '0.00']);
+  console.log('PASS DEP-CLOSE');
+
+  stage = 'DEP-CLOSE-REFUSED a close the deposit could not have had changes nothing';
+  const close = (id, date, by = owner) => service.close(by, id, { requestId: randomUUID(), date });
+  const account = await service.create(owner, {
+    ...savings,
+    name: 'Closing account',
+    kind: 'account',
+    endDate: null,
+    ratePercent: null,
+    earlyClose: 'keeps-interest',
+  });
+  await rejected(() => close(account.id, '2026-10-01'), 422);
+  const running = await service.create(owner, { ...savings, name: 'Closing B', endDate: '2027-07-01' });
+  await rejected(() => close(running.id, '2026-06-30'), 422);
+  await rejected(() => close(running.id, '2999-01-01'), 422);
+  await rejected(() => close(running.id, '2026-10-01', other), 404);
+  await rejected(
+    () => service.close(owner, running.id, { requestId: randomUUID(), date: '2026-10-01', amount: '1' }),
+    400,
+  );
+  await service.addMovement(owner, running.id, { date: '2026-09-01', kind: 'withdrawal', amount: '10' });
+  await rejected(() => close(running.id, '2026-08-01'), 409);
+  assert.equal((await service.get(owner, running.id, '2026-10-01')).status, 'active');
+  console.log('PASS DEP-CLOSE-REFUSED');
+
+  stage = 'DEP-MOVE a new deposit opened with money from an old one: one command, nothing counted twice';
+  const old = await service.create(owner, { ...savings, name: 'Moving C', capitalized: true });
+  const day = '2026-10-02';
+  const before = await service.list(owner, day);
+  const oldBalance = before.items.find((item) => item.id === old.id).balance;
+  const { PortfolioSnapshotsService } = require('/app/backend/dist/portfolio-snapshots/portfolio-snapshots.service.js');
+  const snapshots = new PortfolioSnapshotsService(db, new ConfigService({}));
+  const invested = async () => {
+    const whole = await snapshots.history(
+      owner,
+      { period: 'ALL', currency: 'RUB' },
+      new Date('2026-10-04T12:00:00.000Z'),
+    );
+    return [whole.invested, whole.netFlow];
+  };
+  const investedBefore = await invested();
+  const body = {
+    ...savings,
+    requestId: randomUUID(),
+    name: 'Moving D',
+    startDate: day,
+    endDate: '2027-04-02',
+    amount: '50000',
+    fromDepositId: old.id,
+  };
+  const moved = await service.create(owner, body);
+  assert.equal((await service.get(owner, moved.id, day)).balance, '50000.00');
+  assert.equal(moved.movements[0].comment, 'Moved from Moving C');
+  const source = await service.get(owner, old.id, day);
+  assert.equal(source.status, 'matured', 'The rest stays in the old deposit');
+  const cents = (amount) => BigInt(amount.replace('.', ''));
+  assert.equal(
+    cents(source.balance),
+    cents(oldBalance) - 5000000n,
+    'The old deposit holds what it held less what moved',
+  );
+  assert.deepEqual(
+    source.movements.slice(-1).map(({ date, kind, amount, comment }) => [date, kind, amount, comment]),
+    [[day, 'withdrawal', '50000.00', 'Moved to Moving D']],
+  );
+  const after = await service.list(owner, day);
+  assert.deepEqual(after.totals, before.totals, 'The money moved, nothing was added');
+  assert.deepEqual(await invested(), investedBefore, 'No money was put in or taken out');
+  const retried = await service.create(owner, body);
+  assert.equal(retried.id, moved.id, 'A retry returns the deposit it made');
+  assert.equal(
+    (await service.get(owner, old.id, day)).movements.length,
+    source.movements.length,
+    'and takes nothing more out of the old one',
+  );
+  const rest = await service.create(owner, {
+    ...body,
+    requestId: randomUUID(),
+    name: 'Moving E',
+    amount: source.balance,
+  });
+  assert.equal((await service.get(owner, rest.id, day)).balance, source.balance);
+  const emptied = await service.get(owner, old.id, day);
+  assert.deepEqual([emptied.status, emptied.closedOn, emptied.balance], ['closed', day, '0.00']);
+  assert.deepEqual((await service.list(owner, day)).totals, before.totals);
+  assert.deepEqual(await invested(), investedBefore);
+  const restAgain = await service.create(owner, {
+    ...body,
+    requestId: (await db.query('SELECT "requestId" FROM bank_deposits WHERE id=$1', [rest.id]))[0]
+      .requestId,
+    name: 'Moving E',
+    amount: source.balance,
+  });
+  assert.equal(restAgain.id, rest.id, 'A retry after everything moved returns the same deposit');
+  assert.equal(
+    (await service.get(owner, old.id, day)).movements.length,
+    emptied.movements.length,
+    'and records nothing more',
+  );
+
+  // A paying deposit gives its money, then interest still due: 100000 and 1000 of the 3024.66.
+  const paid = await service.create(owner, { ...savings, name: 'Moving F' });
+  const investedWithF = await invested();
+  const twoLegs = await service.create(owner, {
+    ...body,
+    requestId: randomUUID(),
+    name: 'Moving G',
+    amount: '101000',
+    fromDepositId: paid.id,
+  });
+  const given = await service.get(owner, paid.id, day);
+  assert.deepEqual(
+    given.movements.slice(-2).map(({ kind, amount }) => [kind, amount]),
+    [
+      ['withdrawal', '100000.00'],
+      ['interest-payout', '1000.00'],
+    ],
+  );
+  assert.deepEqual([given.status, given.balance], ['closed', '2024.66'], 'The rest of the interest is still owed');
+  assert.equal((await service.get(owner, twoLegs.id, day)).balance, '101000.00');
+  assert.deepEqual(await invested(), investedWithF, 'Money and interest moved; none came or left');
+  const settled = await service.close(owner, paid.id, { requestId: randomUUID(), date: day });
+  assert.deepEqual(
+    [settled.status, settled.balance, settled.movements.at(-1).kind, settled.movements.at(-1).amount],
+    ['closed', '0.00', 'interest-payout', '2024.66'],
+    'A closed deposit still owing interest is settled by closing it',
+  );
+  console.log('PASS DEP-MOVE');
+
+  stage = 'DEP-MOVE-REFUSED a move the old deposit could not have made writes nothing';
+  const count = async () =>
+    (await db.query('SELECT count(*)::int AS n FROM bank_deposits WHERE "ownerId"=$1', [owner]))[0].n;
+  const made = await count();
+  const from = (change) =>
+    service.create(owner, { ...body, requestId: randomUUID(), name: 'Refused', ...change });
+  await rejected(() => from({ fromDepositId: running.id, amount: '999999' }), 422);
+  await rejected(() => from({ fromDepositId: old.id, amount: '1' }), 422);
+  await rejected(() => from({ fromDepositId: running.id, currency: 'USD', amount: '1' }), 422);
+  await rejected(() => from({ fromDepositId: running.id, startDate: '2026-06-30', amount: '1' }), 422);
+  await rejected(() => from({ fromDepositId: randomUUID(), amount: '1' }), 404);
+  const foreign = await service.create(other, { ...savings, name: 'Not yours' });
+  await rejected(() => from({ fromDepositId: foreign.id, amount: '1' }), 404);
+  await rejected(() => from({ fromDepositId: 'not-an-id', amount: '1' }), 400);
+  // Its interest is missing, so the account is known to hold its 100000 and no more.
+  await rejected(() => from({ fromDepositId: account.id, amount: '100000.01' }), 422);
+  assert.equal(await count(), made, 'No deposit was made');
+  console.log('PASS DEP-MOVE-REFUSED');
 }
 
 async function backfill() {
@@ -1091,14 +1305,16 @@ async function main() {
   const db = source();
   try {
     await db.initialize();
-    const [owner, other, third, fourth, fifth, sixth, seventh] = await db.query(`INSERT INTO users(email,password) VALUES
+    const [owner, other, third, fourth, fifth, sixth, seventh, eighth, ninth] = await db.query(`INSERT INTO users(email,password) VALUES
       ('deposit-owner@example.invalid','synthetic-not-a-hash'),
       ('deposit-other@example.invalid','synthetic-not-a-hash'),
       ('deposit-third@example.invalid','synthetic-not-a-hash'),
       ('deposit-fourth@example.invalid','synthetic-not-a-hash'),
       ('deposit-fifth@example.invalid','synthetic-not-a-hash'),
       ('deposit-sixth@example.invalid','synthetic-not-a-hash'),
-      ('deposit-seventh@example.invalid','synthetic-not-a-hash') RETURNING id`);
+      ('deposit-seventh@example.invalid','synthetic-not-a-hash'),
+      ('deposit-eighth@example.invalid','synthetic-not-a-hash'),
+      ('deposit-ninth@example.invalid','synthetic-not-a-hash') RETURNING id`);
     const { DepositsService } = require(modulePath);
     const plain = new DepositsService(db);
     // Every call carries a fresh request id unless a stage names one to test a replay.
@@ -1119,6 +1335,7 @@ async function main() {
     await wholePortfolio(db, third.id);
     await history(db, service, fifth.id, sixth.id);
     await afterInflation(db, service, seventh.id);
+    await closing(db, service, eighth.id, ninth.id);
     await backfill();
   } finally {
     if (db.isInitialized) await db.destroy();

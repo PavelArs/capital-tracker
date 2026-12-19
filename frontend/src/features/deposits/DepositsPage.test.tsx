@@ -1810,25 +1810,267 @@ describe('classes-19: deposits grouped by bank', () => {
     );
   });
 
-  it('deposits-bank-total a bank whose deposits are all closed and settled holds 0.00, not a dash', async () => {
-    const closed = (deposit: Deposit): Deposit => ({
-      ...deposit,
-      status: 'closed',
-      closedOn: '2026-10-05',
-      due: '0.00',
-      accrued: '0.00',
-      balance: '0.00',
-      values: { USD: '0.00', EUR: '0.00', RUB: '0.00' },
-      nextPayout: null,
-    });
+  it('deposits-bank-total a bank whose closed deposit still owes interest counts only that interest', async () => {
     vi.spyOn(depositsApi, 'list').mockResolvedValue({
-      ...list([closed(savings), closed(dollars)]),
-      totals: { USD: '0.00', EUR: '0.00', RUB: '0.00' },
+      ...list([{ ...closed(savings), due: '12.00', balance: '12.00', values: rub('12.00') }]),
+      totals: rub('12.00'),
     });
     open('/deposits?currency=RUB');
     const bank = await screen.findByRole('region', { name: 'Synthetic Bank' });
     const total = bank.querySelector('.deposit-bank__total') as HTMLElement;
-    expect(total.querySelector('strong')).toHaveTextContent(/^₽0$/);
+    expect(total.querySelector('strong')).toHaveTextContent(/^₽12$/);
+    expect(within(bank).getByRole('link', { name: /Savings A/ })).toBeInTheDocument();
+  });
+});
+
+/** A deposit its movements emptied, with nothing left owed. */
+const closed = (deposit: Deposit): Deposit => ({
+  ...deposit,
+  status: 'closed',
+  closedOn: '2026-10-05',
+  principal: '0.00',
+  due: '0.00',
+  accrued: '0.00',
+  balance: '0.00',
+  values: { USD: '0.00', EUR: '0.00', RUB: '0.00' },
+  nextPayout: null,
+  atMaturity: null,
+});
+const rub = (amount: string) => ({ USD: '0.00', EUR: '0.00', RUB: amount });
+/** Savings A on Oct 11, ten days after its term ended on Oct 1, with the money still in it. */
+const matured: Deposit = {
+  ...savings,
+  endDate: '2026-10-01',
+  status: 'matured',
+  accrued: '0.00',
+  due: '3024.66',
+  balance: '103024.66',
+  values: { USD: '1144.72', EUR: '1030.25', RUB: '103024.66' },
+  nextPayout: null,
+  atMaturity: null,
+};
+
+describe('DEP-CLOSE: a deposit is closed and kept as history', () => {
+  it('DEP-CLOSE-LIST keeps a closed and settled deposit under Closed, out of its bank', async () => {
+    vi.spyOn(depositsApi, 'list').mockResolvedValue({
+      ...list([savings, closed(dollars)]),
+      totals: savings.values,
+    });
+    open('/deposits?currency=RUB');
+    const bank = await screen.findByRole('region', { name: 'Synthetic Bank' });
+    expect(within(bank).getByRole('link', { name: /Savings A/ })).toBeInTheDocument();
+    expect(within(bank).queryByRole('link', { name: /Dollar B/ })).toBeNull();
+    expect(within(bank).getByText('1 product')).toBeInTheDocument();
+    const history = screen.getByRole('group', { name: 'Closed deposits' });
+    const summary = within(history).getByText('Closed · 1');
+    const row = within(history).getByRole('link', { name: /Dollar B/ });
+    expect(row).not.toBeVisible();
+    await userEvent.setup().click(summary);
+    expect(row).toBeVisible();
+    expect(row).toHaveTextContent('closed Oct 5, 2026');
+    expect(row).not.toHaveTextContent('Differs from the bank');
+    expect(row.querySelector('.deposit-product__status')).toHaveTextContent('Closed');
+  });
+
+  it('DEP-CLOSE-LIST shows only the closed group when every deposit is closed', async () => {
+    vi.spyOn(depositsApi, 'list').mockResolvedValue({
+      ...list([closed(savings)]),
+      totals: rub('0.00'),
+    });
+    open('/deposits?currency=RUB');
+    expect(await screen.findByRole('group', { name: 'Closed deposits' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Synthetic Bank' })).toBeNull();
+    expect(screen.getByText('In banks').nextElementSibling).toHaveTextContent(/^₽0$/);
+  });
+
+  it('DEP-CLOSE-MATURED offers to move the money or close a deposit whose term ended', async () => {
+    vi.spyOn(depositsApi, 'get').mockResolvedValue(detail(matured));
+    open(`/deposits/${savings.id}?currency=RUB`);
+    const note = await screen.findByText(/The term has ended/);
+    const banner = note.closest('.ui-banner') as HTMLElement;
+    expect(within(banner).getByRole('button', { name: 'Move to a new deposit' })).toBeVisible();
+    expect(within(banner).getByRole('button', { name: 'Close deposit' })).toBeVisible();
+  });
+
+  it('DEP-CLOSE closes it in one request, on the end date unless another day is chosen', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(depositsApi, 'get').mockResolvedValue(detail(matured));
+    const close = vi.spyOn(depositsApi, 'close').mockResolvedValue(detail(closed(matured)));
+    open(`/deposits/${savings.id}?currency=RUB`);
+    const note = await screen.findByText(/The term has ended/);
+    await user.click(
+      within(note.closest('.ui-banner') as HTMLElement).getByRole('button', {
+        name: 'Close deposit',
+      }),
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Close the deposit' });
+    expect(within(dialog).getByLabelText('Closed on')).toHaveValue('2026-10-01');
+    expect(dialog).toHaveTextContent(
+      'Takes out everything left in it that day: ₽103,024. The deposit stays in Banks under Closed',
+    );
+    const day = within(dialog).getByLabelText('Closed on');
+    await user.clear(day);
+    await user.type(day, '2026-09-20');
+    expect(dialog).toHaveTextContent(
+      'Takes out everything left in it that day. Closed before its end date, it loses the interest not yet posted.',
+    );
+    await user.clear(day);
+    await user.type(day, '2026-10-03');
+    expect(dialog).toHaveTextContent('Takes out everything left in it that day: ₽103,024.');
+    await user.click(within(dialog).getByRole('button', { name: 'Close deposit' }));
+    await waitFor(() =>
+      expect(close).toHaveBeenCalledWith(savings.id, {
+        requestId: expect.any(String),
+        date: '2026-10-03',
+      }),
+    );
+    expect(await screen.findByText('Deposit closed')).toBeInTheDocument();
+    expect(screen.queryByText(/The term has ended/)).toBeNull();
+  });
+
+  it('DEP-CLOSE defaults to the last movement after the term, when one was recorded', async () => {
+    const user = userEvent.setup();
+    const later = detail(matured, {
+      movements: [
+        ...detail(matured).movements,
+        { id: 'm3', date: '2026-10-07', kind: 'withdrawal', amount: '50000.00', comment: null },
+      ],
+    });
+    vi.spyOn(depositsApi, 'get').mockResolvedValue(later);
+    open(`/deposits/${savings.id}?currency=RUB`);
+    const note = await screen.findByText(/The term has ended/);
+    await user.click(
+      within(note.closest('.ui-banner') as HTMLElement).getByRole('button', {
+        name: 'Close deposit',
+      }),
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Close the deposit' });
+    expect(within(dialog).getByLabelText('Closed on')).toHaveValue('2026-10-07');
+  });
+
+  it('DEP-CLOSE offers closing once the term ended or while a closed deposit owes interest, never on a running deposit or an account', async () => {
+    const shown = async (deposit: Deposit) => {
+      cleanup();
+      forgetReads();
+      vi.spyOn(depositsApi, 'get').mockResolvedValue(detail(deposit));
+      open(`/deposits/${savings.id}?currency=RUB`);
+      await screen.findByRole('button', { name: 'Record movement' });
+      return screen.queryAllByRole('button', { name: 'Close deposit' }).length;
+    };
+    expect(await shown(matured)).toBe(1);
+    const owing: Deposit = { ...closed(matured), due: '3024.66', balance: '3024.66' };
+    expect(await shown(owing)).toBe(1);
+    expect(screen.getByText(/₽3,024 of interest is still owed/)).toBeInTheDocument();
+    expect(await shown(closed(matured))).toBe(0);
+    expect(await shown(savings)).toBe(0);
+    expect(await shown({ ...savings, kind: 'account', endDate: null })).toBe(0);
+  });
+});
+
+describe('DEP-MOVE: a new deposit opened with the money of another', () => {
+  it('DEP-MOVE starts the new deposit with the old one, its bank, its currency and all it holds', async () => {
+    const user = userEvent.setup();
+    const made: Deposit = {
+      ...savings,
+      id: '00000000-0000-4000-8000-000000000003',
+      name: 'Savings C',
+    };
+    vi.spyOn(depositsApi, 'get').mockImplementation(async (id) =>
+      detail(id === made.id ? made : matured),
+    );
+    vi.spyOn(depositsApi, 'preview').mockReturnValue(new Promise(() => undefined));
+    const create = vi.spyOn(depositsApi, 'create').mockResolvedValue(detail(made));
+    open(`/deposits/${savings.id}?currency=RUB`);
+    const note = await screen.findByText(/The term has ended/);
+    await user.click(
+      within(note.closest('.ui-banner') as HTMLElement).getByRole('button', {
+        name: 'Move to a new deposit',
+      }),
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Add bank deposit' });
+    expect(within(dialog).getByLabelText('Money from')).toHaveDisplayValue('Savings A, ₽103,024');
+    expect(within(dialog).getByLabelText('Bank')).toHaveValue('Synthetic Bank');
+    expect(within(dialog).getByLabelText('Amount put in')).toHaveValue('103024.66');
+    expect(within(dialog).getByRole('radio', { name: 'USD' })).toBeDisabled();
+    expect(dialog).toHaveTextContent(
+      'The amount leaves Savings A on the opening day, so it is not counted twice.',
+    );
+    await user.type(within(dialog).getByLabelText('Name (optional)'), 'Savings C');
+    await user.type(within(dialog).getByLabelText('Rate, % a year'), '10');
+    await user.clear(within(dialog).getByLabelText('Opened on'));
+    await user.type(within(dialog).getByLabelText('Opened on'), '2026-10-05');
+    await user.click(within(dialog).getByRole('button', { name: 'Add deposit' }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requestId: expect.any(String),
+          name: 'Savings C',
+          bank: 'Synthetic Bank',
+          currency: 'RUB',
+          startDate: '2026-10-05',
+          amount: '103024.66',
+          fromDepositId: savings.id,
+        }),
+      ),
+    );
+    expect(await screen.findByRole('heading', { level: 2, name: 'Savings C' })).toBeInTheDocument();
+    expect(screen.getByText('Money moved to the new deposit')).toBeInTheDocument();
+  });
+
+  it('DEP-MOVE-LIST offers the open deposits in the chosen currency, and new money by default', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(depositsApi, 'list').mockResolvedValue(
+      list([savings, dollars, { ...closed(matured), id: '00000000-0000-4000-8000-000000000004' }]),
+    );
+    vi.spyOn(depositsApi, 'preview').mockReturnValue(new Promise(() => undefined));
+    const create = vi.spyOn(depositsApi, 'create').mockResolvedValue(detail(dollars));
+    vi.spyOn(depositsApi, 'get').mockResolvedValue(detail(dollars));
+    open('/deposits');
+    await user.click((await screen.findAllByRole('button', { name: 'Add deposit or account' }))[0]);
+    const dialog = screen.getByRole('dialog', { name: 'Add bank deposit' });
+    const from = within(dialog).getByLabelText('Money from');
+    expect(from).toHaveDisplayValue('New money, from outside the app');
+    const choices = () =>
+      within(from)
+        .getAllByRole('option')
+        .map((option) => option.textContent);
+    // What can leave each one today: its money and the interest due, not the interest accruing.
+    expect(choices()).toEqual(['New money, from outside the app', 'Savings A, ₽100,000']);
+    await user.selectOptions(from, 'Savings A, ₽100,000');
+    expect(dialog).toHaveTextContent(
+      'Taking all of it closes it early: it loses the interest not yet posted.',
+    );
+    await user.selectOptions(from, 'New money, from outside the app');
+    await user.click(within(dialog).getByRole('radio', { name: 'USD' }));
+    expect(choices()).toEqual(['New money, from outside the app', 'Dollar B, $5,050.41']);
+    await user.selectOptions(from, 'Dollar B, $5,050.41');
+    expect(within(dialog).getByRole('radio', { name: 'RUB' })).toBeDisabled();
+    await user.type(within(dialog).getByLabelText('Bank'), 'Synthetic Bank');
+    await user.type(within(dialog).getByLabelText('Amount put in'), '1000');
+    await user.type(within(dialog).getByLabelText('Rate, % a year'), '4');
+    await user.click(within(dialog).getByRole('button', { name: 'Add deposit' }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ currency: 'USD', amount: '1000', fromDepositId: dollars.id }),
+      ),
+    );
+  });
+
+  it('DEP-MOVE-LIST sends no source for new money', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(depositsApi, 'list').mockResolvedValue(list([savings]));
+    vi.spyOn(depositsApi, 'preview').mockReturnValue(new Promise(() => undefined));
+    const create = vi.spyOn(depositsApi, 'create').mockResolvedValue(detail(savings));
+    vi.spyOn(depositsApi, 'get').mockResolvedValue(detail(savings));
+    open('/deposits');
+    await user.click((await screen.findAllByRole('button', { name: 'Add deposit or account' }))[0]);
+    const dialog = screen.getByRole('dialog', { name: 'Add bank deposit' });
+    await user.type(within(dialog).getByLabelText('Bank'), 'Synthetic Bank');
+    await user.type(within(dialog).getByLabelText('Amount put in'), '1000');
+    await user.type(within(dialog).getByLabelText('Rate, % a year'), '4');
+    await user.click(within(dialog).getByRole('button', { name: 'Add deposit' }));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0][0]).not.toHaveProperty('fromDepositId');
   });
 });
 

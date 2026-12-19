@@ -76,7 +76,15 @@ describe('deposit text', () => {
 describe('attention', () => {
   it('stays quiet for a deposit that is fine', () => {
     expect(attention(deposit(), '2026-10-11')).toBeNull();
-    expect(attention(deposit({ status: 'closed' }), '2026-10-11')).toBeNull();
+    expect(attention(deposit({ status: 'closed', balance: '0.00' }), '2026-10-11')).toBeNull();
+  });
+
+  it('DEP-CLOSE says a closed deposit still owes interest until it is paid out', () => {
+    expect(
+      attention(deposit({ status: 'closed', balance: '1019.18', currency: 'RUB' }), '2026-10-11'),
+    ).toBe(
+      'The money is out; ₽1,019 of interest is still owed. Close the deposit once it is paid to you.',
+    );
   });
 
   it('points at a term that is about to end or has ended', () => {

@@ -20,6 +20,8 @@ export type DepositKind = (typeof depositKinds)[number];
 
 export interface DepositInput {
   requestId: string;
+  /** DEP-MOVE: the deposit the opening amount comes from; absent for money from outside. */
+  fromDepositId?: string;
   name: string;
   bank: string;
   currency: DepositCurrency;
@@ -44,6 +46,11 @@ export interface MovementInput {
 export interface RateInput {
   effectiveFrom: string;
   ratePercent: string;
+}
+/** DEP-CLOSE: everything left in a deposit is taken out on a day. */
+export interface CloseInput {
+  requestId: string;
+  date: string;
 }
 export interface CheckInput {
   requestId: string;
@@ -194,14 +201,22 @@ export function parseDeposit(
   input: unknown,
   payouts: readonly PayoutSchedule[] = offeredPayoutSchedules,
 ): DepositInput {
-  const keys = ['requestId', ...termKeys];
+  const keys = ['requestId', ...termKeys, 'fromDepositId'];
   const record = object(
     input,
     keys,
-    keys.filter((key) => !(optionalKeys as readonly string[]).includes(key)),
+    keys.filter(
+      (key) => key !== 'fromDepositId' && !(optionalKeys as readonly string[]).includes(key),
+    ),
   );
   const terms = depositTerms(record, payouts);
-  return { requestId: parseUuid(record.requestId), ...terms };
+  return {
+    requestId: parseUuid(record.requestId),
+    ...terms,
+    ...(record.fromDepositId === undefined
+      ? {}
+      : { fromDepositId: parseUuid(record.fromDepositId) }),
+  };
 }
 
 /** DEP-PREVIEW: the body of adding a deposit without its request id; only offered schedules. */
@@ -238,6 +253,11 @@ export function parseRateChange(input: unknown): RateInput {
     effectiveFrom: parseDate(record.effectiveFrom),
     ratePercent: parseRate(record.ratePercent),
   };
+}
+
+export function parseClose(input: unknown): CloseInput {
+  const record = object(input, ['requestId', 'date'], ['requestId', 'date']);
+  return { requestId: parseUuid(record.requestId), date: parseDate(record.date) };
 }
 
 export function parseCheck(input: unknown): CheckInput {
