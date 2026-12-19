@@ -4,7 +4,7 @@ import { type FormEvent, useId, useRef, useState } from 'react';
 import { Banner } from '@/ui/Banner';
 import { Field } from '@/ui/Field';
 import { SaveFooter } from '@/ui/FormDialog';
-import { Affix, Input, Textarea } from '@/ui/inputs';
+import { Affix, NumberInput, Textarea } from '@/ui/inputs';
 import Modal, { ModalBody, ModalHeader } from '@/ui/Modal';
 import { requestFailure } from '@/utils/request-failure';
 import { useFocusFirstProblem } from '../portfolio/focus-problem';
@@ -110,13 +110,12 @@ export default function PropertyDetailsDialog({
           >
             {(control) => (
               <Affix suffix={currency}>
-                <Input
+                <NumberInput
                   {...control}
                   ref={first}
-                  numeric
                   autoComplete="off"
                   value={rent}
-                  onChange={(event) => setRent(event.target.value)}
+                  onValueChange={setRent}
                   onBlur={() => setLeft(true)}
                 />
               </Affix>

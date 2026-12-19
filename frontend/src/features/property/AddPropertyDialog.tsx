@@ -11,7 +11,7 @@ import { type FormEvent, useId, useRef, useState } from 'react';
 import { Banner } from '@/ui/Banner';
 import { Button } from '@/ui/Button';
 import { Field } from '@/ui/Field';
-import { Affix, Input } from '@/ui/inputs';
+import { Affix, Input, NumberInput } from '@/ui/inputs';
 import Modal, { ModalBody, ModalFooter, ModalHeader } from '@/ui/Modal';
 import { SegmentedControl } from '@/ui/SegmentedControl';
 import { moscowDate } from '@/utils/dates';
@@ -306,13 +306,12 @@ export default function AddPropertyDialog({ onClose, onAdded }: Props) {
             <Field label="Purchase price" error={fieldError('cost', entry.cost)} id={`${id}-cost`}>
               {(control) => (
                 <Affix suffix={entry.currency}>
-                  <Input
+                  <NumberInput
                     {...control}
-                    numeric
                     placeholder="0"
                     value={entry.cost}
                     disabled={locked || saving}
-                    onChange={(event) => update({ cost: event.target.value })}
+                    onValueChange={(value) => update({ cost: value })}
                     onBlur={leave('cost')}
                   />
                 </Affix>
@@ -341,13 +340,12 @@ export default function AddPropertyDialog({ onClose, onAdded }: Props) {
             >
               {(control) => (
                 <Affix suffix={entry.currency}>
-                  <Input
+                  <NumberInput
                     {...control}
-                    numeric
                     placeholder="Same as purchase"
                     value={entry.estimate}
                     disabled={locked || saving}
-                    onChange={(event) => update({ estimate: event.target.value })}
+                    onValueChange={(value) => update({ estimate: value })}
                     onBlur={leave('estimate')}
                   />
                 </Affix>
@@ -356,12 +354,11 @@ export default function AddPropertyDialog({ onClose, onAdded }: Props) {
             <Field label="Your share" error={fieldError('share', entry.share)} id={`${id}-share`}>
               {(control) => (
                 <Affix suffix="%">
-                  <Input
+                  <NumberInput
                     {...control}
-                    numeric
                     value={entry.share}
                     disabled={locked || saving}
-                    onChange={(event) => update({ share: event.target.value })}
+                    onValueChange={(value) => update({ share: value })}
                     onBlur={leave('share')}
                   />
                 </Affix>

@@ -15,7 +15,7 @@ import { Banner } from '@/ui/Banner';
 import { Button } from '@/ui/Button';
 import { Chip, ChipGroup } from '@/ui/Chip';
 import { Field } from '@/ui/Field';
-import { Affix, Input, Select, Textarea } from '@/ui/inputs';
+import { Affix, Input, NumberInput, Select, Textarea } from '@/ui/inputs';
 import Modal, { ModalBody, ModalFooter, ModalHeader } from '@/ui/Modal';
 import { SegmentedControl } from '@/ui/SegmentedControl';
 import { dayText } from '@/utils/dates';
@@ -1488,12 +1488,11 @@ function AmountField({
         Amount
       </label>
       <Affix suffix={symbol}>
-        <Input
+        <NumberInput
           id={`${id}-amount`}
-          numeric
           placeholder="0.00"
           value={amount}
-          onChange={(event) => onChange(event.target.value)}
+          onValueChange={onChange}
           onBlur={onLeave}
           {...(over
             ? { 'aria-invalid': true, 'aria-describedby': `${id}-available` }
@@ -1558,12 +1557,11 @@ function PriceRow({
           Price per {unitSymbol}
         </label>
         <Affix suffix={currency}>
-          <Input
+          <NumberInput
             id={`${id}-unit`}
-            numeric
             placeholder="0.00"
             value={unit}
-            onChange={(event) => onUnitPrice(event.target.value)}
+            onValueChange={onUnitPrice}
           />
         </Affix>
         {marketPrice && (
@@ -1584,12 +1582,11 @@ function PriceRow({
           {buy ? 'Total paid' : 'Total received'}
         </label>
         <Affix suffix={currency}>
-          <Input
+          <NumberInput
             id={`${id}-total`}
-            numeric
             placeholder="0.00"
             value={total}
-            onChange={(event) => onTotal(event.target.value)}
+            onValueChange={onTotal}
             onBlur={onLeaveTotal}
             {...invalid(id, found, 'total')}
           />
@@ -1707,12 +1704,11 @@ function RateField({
         Exchange rate
       </label>
       <Affix wide suffix={`${currency} per 1 USD`}>
-        <Input
+        <NumberInput
           id={`${id}-rate`}
-          numeric
           placeholder={loading ? 'Loading…' : ''}
           value={rate}
-          onChange={(event) => onRate(event.target.value)}
+          onValueChange={onRate}
           aria-describedby={`${id}-rate-hint`}
           onBlur={onLeave}
           {...invalid(id, found, 'rate')}
@@ -1765,12 +1761,11 @@ function ValueField({
         Value{valueOptional(kind) ? ' (optional)' : ''}
       </label>
       <Affix suffix="USD">
-        <Input
+        <NumberInput
           id={`${id}-total`}
-          numeric
           placeholder={marketValue ?? '0.00'}
           value={total}
-          onChange={(event) => onTotal(event.target.value)}
+          onValueChange={onTotal}
           aria-describedby={`${id}-value-hint`}
           onBlur={onLeave}
           {...invalid(id, found, 'total')}
@@ -1951,12 +1946,11 @@ function MoreOptions({
           >
             {(control) => (
               <Affix suffix={transfer ? symbol : entry.currency}>
-                <Input
+                <NumberInput
                   {...control}
-                  numeric
                   placeholder="0.00"
                   value={entry.fee}
-                  onChange={(event) => onUpdate({ fee: event.target.value })}
+                  onValueChange={(value) => onUpdate({ fee: value })}
                   onBlur={onLeave('fee')}
                 />
               </Affix>

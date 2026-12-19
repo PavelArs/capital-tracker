@@ -142,6 +142,20 @@ describe('INFL-UI Settings → Inflation', () => {
     expect(await screen.findByText(/^Saved\./)).toBeInTheDocument();
   });
 
+  it('NUM-SIGN: a rate that falls is typed with a minus and a comma, and saved as a decimal', async () => {
+    vi.spyOn(inflationApi, 'overview').mockResolvedValue(standard());
+    const save = vi.spyOn(inflationApi, 'setPersonalRate').mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<InflationSettings />);
+    const input = await findRate('EUR');
+    await user.type(input, '-0,5');
+    expect(input).toHaveValue('-0.5');
+    await user.click(
+      within(input.closest('form') as HTMLElement).getByRole('button', { name: 'Save' }),
+    );
+    await waitFor(() => expect(save).toHaveBeenCalledWith('EUR', '-0.5'));
+  });
+
   it('INFL-UI-F: emptying the field removes the rate so the official one stands in', async () => {
     vi.spyOn(inflationApi, 'overview').mockResolvedValue(standard());
     const save = vi.spyOn(inflationApi, 'setPersonalRate').mockResolvedValue(undefined);
@@ -162,13 +176,13 @@ describe('INFL-UI Settings → Inflation', () => {
     render(<InflationSettings />);
     const input = await findRate('USD');
     const form = input.closest('form') as HTMLElement;
+    // NUM-ONLY-NUMBER: the field takes no letters, so a word never reaches the server.
     await user.type(input, 'lots');
+    expect(input).toHaveValue('');
+    await user.type(input, '1500');
+    expect(input).toHaveValue('1,500');
     await user.click(within(form).getByRole('button', { name: 'Save' }));
     expect(await within(form).findByRole('alert')).toHaveTextContent('Enter a yearly rate');
-    await user.clear(input);
-    await user.type(input, '1500');
-    await user.click(within(form).getByRole('button', { name: 'Save' }));
-    expect(within(form).getByRole('alert')).toHaveTextContent('Enter a yearly rate');
     expect(save).not.toHaveBeenCalled();
   });
 

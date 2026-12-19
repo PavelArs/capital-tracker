@@ -304,7 +304,7 @@ describe('CUR-PAID-RUB the Add transaction window', () => {
       view.getByText(/Bank of Russia rate on the selected date, filled in automatically/),
     ).toBeInTheDocument();
     await user.type(view.getByLabelText('Total paid'), '78500');
-    expect(view.getByLabelText('Price per BTC')).toHaveValue('7850000');
+    expect(view.getByLabelText('Price per BTC')).toHaveValue('7,850,000');
     expect(view.getByText('Cost $1,000.00')).toBeInTheDocument();
     await user.selectOptions(view.getByLabelText('Wallet or account'), 'Exchange');
     await user.click(view.getByRole('button', { name: 'Save transaction' }));
@@ -962,8 +962,8 @@ describe('CUR-PAID-RUB the Add transaction window', () => {
     const { dialog, onSaved } = await open(recorded);
     const view = within(dialog);
     expect(view.getByLabelText('Amount')).toHaveValue('0.01');
-    expect(view.getByLabelText('Total paid')).toHaveValue('1000');
-    expect(view.getByLabelText('Price per BTC')).toHaveValue('100000');
+    expect(view.getByLabelText('Total paid')).toHaveValue('1,000');
+    expect(view.getByLabelText('Price per BTC')).toHaveValue('100,000');
     expect(view.getByLabelText('Date')).toHaveValue('2025-06-13');
     expect(view.getByLabelText('Comment')).toHaveValue('First buy');
     expect(view.getByLabelText('Wallet or account')).toBeDisabled();
@@ -1017,7 +1017,7 @@ describe('CUR-PAID-RUB the Add transaction window', () => {
     const view = within(dialog);
     await user.click(view.getByRole('button', { name: 'More' }));
     expect(view.getByRole('radio', { name: 'Convert' })).toBeDisabled();
-    expect(view.getByLabelText('Amount')).toHaveValue('72000');
+    expect(view.getByLabelText('Amount')).toHaveValue('72,000');
     await user.clear(view.getByLabelText('Total received'));
     await user.type(view.getByLabelText('Total received'), '810');
     await user.click(view.getByRole('button', { name: 'Save changes' }));
@@ -1216,7 +1216,7 @@ describe('CUR-PAID-RUB the Add transaction window', () => {
     await user.type(view.getByLabelText('Amount'), '1.005');
     await user.click(view.getByRole('button', { name: 'Use' }));
     // 1.005 × 85053.34 = 85478.6067: the cent below, never a cent more than the coins are worth.
-    expect(view.getByLabelText('Value')).toHaveValue('85478.6');
+    expect(view.getByLabelText('Value')).toHaveValue('85,478.6');
   });
 
   it('transactions-25 names the More and Other asset buttons by their words alone', async () => {
@@ -1237,8 +1237,8 @@ describe('CUR-PAID-RUB the Add transaction window', () => {
     await user.type(view.getByLabelText('Amount'), '0.5');
     const hint = await view.findByText(/Market today \$85,053\.34/);
     await user.click(within(hint).getByRole('button', { name: 'Use' }));
-    expect(view.getByLabelText('Price per BTC')).toHaveValue('85053.34');
-    expect(view.getByLabelText('Total paid')).toHaveValue('42526.67');
+    expect(view.getByLabelText('Price per BTC')).toHaveValue('85,053.34');
+    expect(view.getByLabelText('Total paid')).toHaveValue('42,526.67');
   });
 
   it('OPS-EDIT keeps the recorded total when only the amount changes', async () => {
@@ -1254,7 +1254,7 @@ describe('CUR-PAID-RUB the Add transaction window', () => {
     expect(view.getByLabelText('Price per BTC')).toHaveValue('0.12345');
     await user.clear(view.getByLabelText('Amount'));
     await user.type(view.getByLabelText('Amount'), '50001');
-    expect(view.getByLabelText('Total paid')).toHaveValue('6172.5');
+    expect(view.getByLabelText('Total paid')).toHaveValue('6,172.5');
     await user.click(view.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(correct.mock.calls[0][2]).toMatchObject({ quantity: '50001', grossUsd: '6172.5' });

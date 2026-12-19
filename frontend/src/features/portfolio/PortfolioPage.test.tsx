@@ -3808,12 +3808,14 @@ describe('ASSET-UI the asset page shows its chart, transactions and daily change
     await user.click(field);
     await user.tab();
     expect(within(dialog).getByText('Enter a price greater than 0')).toBeInTheDocument();
+    // NUM-POINT: a comma typed is the decimal point, so "1,250" is never refused as unclear.
     await user.type(field, '1,250');
-    await user.click(within(dialog).getByRole('button', { name: 'Save price' }));
-    expect(within(dialog).getByText(/without a comma between thousands/)).toBeInTheDocument();
-    expect(setPrice).not.toHaveBeenCalled();
+    expect(field).toHaveValue('1.250');
+    expect(within(dialog).queryByText(/without a comma between thousands/)).toBeNull();
     await user.clear(field);
-    await user.type(field, '1250.5');
+    // NUM-GROUP: the field groups thousands; the price saved is the plain decimal.
+    await user.type(field, '1250,5');
+    expect(field).toHaveValue('1,250.5');
     await user.click(within(dialog).getByRole('button', { name: 'Save price' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(setPrice).toHaveBeenCalledWith(deposit.instrumentId, {

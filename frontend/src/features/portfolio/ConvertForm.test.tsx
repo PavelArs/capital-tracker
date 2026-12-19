@@ -279,7 +279,7 @@ describe('CASH-CONVERT the Convert type of the Add transaction window', () => {
     await user.click(view.getByRole('button', { name: 'Save transaction' }));
     expect(create).not.toHaveBeenCalled();
     await user.click(view.getByRole('button', { name: 'Use all' }));
-    expect(view.getByLabelText('Amount given')).toHaveValue('80000');
+    expect(view.getByLabelText('Amount given')).toHaveValue('80,000');
   });
 
   it('says so when no cash in the currency given up has been added yet', async () => {

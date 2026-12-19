@@ -3,7 +3,13 @@ import { type FormEvent, useState } from 'react';
 import { Banner } from '@/ui/Banner';
 import { Button } from '@/ui/Button';
 import { Field } from '@/ui/Field';
-import { Input, Select } from '@/ui/inputs';
+import { Input, NumberInput, Select } from '@/ui/inputs';
+
+/**
+ * A decimal with no leading zero and up to 30 places, as the amount fields show it: with a comma
+ * between thousands ("1,234.5").
+ */
+const GROUPED_DECIMAL = '(?:0|[1-9][0-9]{0,2}(?:,[0-9]{3})*)(?:\\.[0-9]{1,30})?';
 
 /** Read-only review; the eventual import saves the opening and history in one command. */
 export default function BrokerOpeningForm({
@@ -27,13 +33,15 @@ export default function BrokerOpeningForm({
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const date = (name: string) => `${data.get(name)}T00:00:00+03:00`;
+    // The amount fields show a comma between thousands; the server takes the plain decimal.
+    const plain = (name: string) => String(data.get(name)).trim().replaceAll(',', '');
     onReview({
       asOf: date('opening-date'),
       lots: rows.map((row) => ({
         asset: String(data.get(`asset-${row}`)),
         acquiredAt: date(`date-${row}`),
-        quantity: String(data.get(`quantity-${row}`)).trim(),
-        costUsd: String(data.get(`cost-${row}`)).trim(),
+        quantity: plain(`quantity-${row}`),
+        costUsd: plain(`cost-${row}`),
       })),
     });
   };
@@ -92,24 +100,22 @@ export default function BrokerOpeningForm({
           </Field>
           <Field label="Quantity still held">
             {(control) => (
-              <Input
+              <NumberInput
                 {...control}
-                inputMode="decimal"
                 name={`quantity-${row}`}
                 defaultValue={initial?.lots[row]?.quantity ?? ''}
-                pattern="(?:0|[1-9][0-9]*)(?:\.[0-9]{1,30})?"
+                pattern={GROUPED_DECIMAL}
                 required
               />
             )}
           </Field>
           <Field label="Remaining purchase cost (USD)">
             {(control) => (
-              <Input
+              <NumberInput
                 {...control}
-                inputMode="decimal"
                 name={`cost-${row}`}
                 defaultValue={initial?.lots[row]?.costUsd ?? ''}
-                pattern="(?:0|[1-9][0-9]*)(?:\.[0-9]{1,30})?"
+                pattern={GROUPED_DECIMAL}
                 required
               />
             )}
