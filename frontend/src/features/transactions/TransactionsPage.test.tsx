@@ -2035,7 +2035,7 @@ describe('classify-chain-transactions (M12)', () => {
     ['0.00000000000000000000000000000049', '', ''],
   ])(
     'CLS-MARKET-VALUE: a market value of %s is offered as plain decimal text %s',
-    async (market, _offered, shown) => {
+    async (market, offered, shown) => {
       const unpriced = chainOperation(11, {
         occurredAt: '2025-06-20T08:05:00.000Z',
         estimatedValueUsd: null,
@@ -2046,6 +2046,15 @@ describe('classify-chain-transactions (M12)', () => {
       const { user, drawer } = await openRow(0, 'Incoming transaction · BTC');
       await user.click(within(drawer).getByRole('button', { name: 'Income' }));
       expect(within(drawer).getByLabelText('Value at the time')).toHaveValue(shown);
+      if (offered === '') return;
+      // What is saved is the offered decimal itself, without the commas the field shows.
+      const classify = vi.spyOn(operationsApi, 'classify').mockResolvedValue();
+      await user.click(within(drawer).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(classify).toHaveBeenCalledTimes(1));
+      expect(classify.mock.calls[0][2].classification).toEqual({
+        type: 'income',
+        valueUsd: offered,
+      });
     },
   );
 

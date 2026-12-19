@@ -1,13 +1,20 @@
 import {
   type ChangeEvent,
   type ComponentPropsWithRef,
+  type CompositionEvent,
   type ReactNode,
   type Ref,
   useCallback,
   useRef,
   useState,
 } from 'react';
-import { caretAt, editNumber, groupThousands } from './number-text';
+import {
+  caretAt,
+  editNumber,
+  groupThousands,
+  type NumberEdit,
+  type SelectionRange,
+} from './number-text';
 import './form.css';
 
 const join = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
@@ -59,7 +66,8 @@ const setRef = <T,>(ref: Ref<T> | undefined, node: T | null) => {
  * An amount (a text field with the decimal keypad and tabular figures, never type=number). A
  * comma or a point typed writes the decimal point, and the field puts a comma between thousands
  * as the owner types, keeping the caret beside the edit. Only digits, one point and, when
- * `signed`, a leading minus are taken; a pasted "1 234,56" reads as 1234.56.
+ * `signed`, a leading minus are taken; a pasted "1 234,56" reads as 1234.56, and pasted text that
+ * is not one number leaves the field as it was. A plain decimal placeholder is grouped too.
  */
 export function NumberInput({
   ref,
@@ -69,18 +77,24 @@ export function NumberInput({
   signed = false,
   size = 'md',
   className,
+  placeholder,
+  autoComplete = 'off',
+  inputMode = 'decimal',
   ...rest
 }: NumberInputProps) {
   const [own, setOwn] = useState(defaultValue);
+  // What a keyboard is composing (IME): shown as it is until the composition ends.
+  const [draft, setDraft] = useState<string | null>(null);
   const plain = value ?? own;
   const shown = groupThousands(plain);
-  // Where the selection started before the edit: the browser says so only before it edits.
-  const from = useRef<number | null>(null);
+  // The selection just before an edit: the browser tells it only before it edits.
+  const selection = useRef<SelectionRange | null>(null);
+  const composing = useRef<(SelectionRange & { shown: string }) | null>(null);
   const attach = useCallback(
     (node: HTMLInputElement) => {
       setRef(ref, node);
       const remember = () => {
-        from.current = node.selectionStart;
+        selection.current = { start: node.selectionStart ?? 0, end: node.selectionEnd ?? 0 };
       };
       node.addEventListener('beforeinput', remember);
       return () => {
@@ -90,34 +104,67 @@ export function NumberInput({
     },
     [ref],
   );
-  const change = (event: ChangeEvent<HTMLInputElement>) => {
-    const field = event.currentTarget;
-    const { inputType } = event.nativeEvent as InputEvent;
-    const edit = editNumber(shown, field.value, field.selectionEnd ?? field.value.length, {
-      signed,
-      from: from.current ?? undefined,
-      forward: inputType?.endsWith('Forward') ?? false,
-    });
-    from.current = null;
-    // The field shows the edit at once, with the caret where it belongs; the render that follows
-    // finds the same text and leaves the caret alone.
+  // The field shows the edit at once, with the caret where it belongs; the render that follows
+  // finds the same text and leaves the caret alone.
+  const show = (field: HTMLInputElement, edit: NumberEdit) => {
     const text = groupThousands(edit.value);
     field.value = text;
-    const caret = caretAt(text, edit.caret);
-    field.setSelectionRange(caret, caret);
+    if (field.ownerDocument.activeElement === field) {
+      const caret = caretAt(text, edit.caret);
+      field.setSelectionRange(caret, caret);
+    }
     if (edit.value === plain) return;
     if (value === undefined) setOwn(edit.value);
     onValueChange?.(edit.value);
   };
+  const change = (event: ChangeEvent<HTMLInputElement>) => {
+    const field = event.currentTarget;
+    const { inputType, isComposing } = event.nativeEvent as InputEvent;
+    if (isComposing || composing.current) {
+      setDraft(field.value);
+      return;
+    }
+    const edit = editNumber(shown, field.value, field.selectionEnd ?? field.value.length, {
+      signed,
+      selection: selection.current ?? undefined,
+      // No input type: a script or an autofill set the whole text.
+      whole: !inputType || inputType === 'insertReplacementText',
+      forward: inputType?.endsWith('Forward') ?? false,
+    });
+    selection.current = null;
+    show(field, edit);
+  };
+  const startComposing = (event: CompositionEvent<HTMLInputElement>) => {
+    const field = event.currentTarget;
+    composing.current = {
+      shown,
+      start: field.selectionStart ?? shown.length,
+      end: field.selectionEnd ?? shown.length,
+    };
+  };
+  const endComposing = (event: CompositionEvent<HTMLInputElement>) => {
+    const before = composing.current;
+    composing.current = null;
+    setDraft(null);
+    if (!before) return;
+    const field = event.currentTarget;
+    // The composed text replaced the selection it started from; the rest of the text is as it was.
+    const caret = field.value.length - (before.shown.length - before.end);
+    show(field, editNumber(before.shown, field.value, caret, { signed, selection: before }));
+  };
   return (
     <input
+      {...rest}
       ref={attach}
       type="text"
-      inputMode="decimal"
+      inputMode={inputMode}
+      autoComplete={autoComplete}
       className={join('ui-input', size === 'sm' && 'ui-input--sm', 'ui-num', className)}
-      value={shown}
+      placeholder={placeholder === undefined ? undefined : groupThousands(placeholder)}
+      value={draft ?? shown}
       onChange={change}
-      {...rest}
+      onCompositionStart={startComposing}
+      onCompositionEnd={endComposing}
     />
   );
 }

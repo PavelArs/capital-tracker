@@ -31,7 +31,27 @@ describe('number-text: plain decimals for amount fields', () => {
     expect(readPasted('12,5')).toBe('12.5');
     expect(readPasted('1234,567')).toBe('1234.567');
     expect(readPasted('1,500')).toBe('1500');
-    expect(readPasted('\u22120,5 %')).toBe('-0.5');
+    expect(readPasted('\u22120,5 %', true)).toBe('-0.5');
+    expect(readPasted('$ 1,250.00')).toBe('1250.00');
+    expect(readPasted('1 234,56 \u20bd')).toBe('1234.56');
+    expect(readPasted('\uff11\uff12,\uff15')).toBe('12.5');
+  });
+
+  it('NUM-PASTE: text that is not one number is not read, nor a minus where none is taken', () => {
+    for (const text of [
+      '5 x 100',
+      '2024-01-05',
+      '1e-7',
+      '0.5 BTC ($42,526.67)',
+      '1,2,3',
+      '12,34.5',
+      'abc',
+      '',
+    ]) {
+      expect(readPasted(text), text).toBeNull();
+    }
+    expect(readPasted('-500')).toBeNull();
+    expect(readPasted('-500', true)).toBe('-500');
   });
 
   it('NUM-POINT: a typed comma is the decimal point; a second point is not typed', () => {
@@ -54,7 +74,16 @@ describe('number-text: plain decimals for amount fields', () => {
   it('NUM-PASTE: a paste over a selection replaces just that selection', () => {
     // "1" selected whole and "1,500" pasted: without the selection start the common "1"
     // would hide that the comma came with the paste.
-    expect(editNumber('1', '1,500', 5, { from: 0 })).toEqual({ value: '1500', caret: 4 });
+    expect(editNumber('1', '1,500', 5, { selection: { start: 0, end: 1 } })).toEqual({
+      value: '1500',
+      caret: 4,
+    });
+    // Pasted text that is not one number leaves the field as it was.
+    expect(editNumber('5', '5 x 100', 7, { selection: { start: 0, end: 1 } })).toEqual({
+      value: '5',
+      caret: 1,
+    });
+    expect(editNumber('5', '5-500', 5)).toEqual({ value: '5', caret: 1 });
     expect(editNumber('1,000', '1,0002,5', 8)).toEqual({ value: '10002.5', caret: 7 });
   });
 
@@ -66,7 +95,25 @@ describe('number-text: plain decimals for amount fields', () => {
     expect(editNumber('-', '-,', 2, { signed: true })).toEqual({ value: '-0.', caret: 3 });
   });
 
-  it('reads the whole text again when the end changed too (an undo, a script)', () => {
+  it('NUM-WHOLE: a text set all at once (a script, an autofill) is read afresh', () => {
     expect(editNumber('1,234', '9 876,5', 3)).toEqual({ value: '9876.5', caret: 6 });
+    // The new text begins like the old one, yet it is one new number, not "1" with ",500" after.
+    expect(editNumber('1', '1,500', 5, { whole: true })).toEqual({ value: '1500', caret: 4 });
+    expect(editNumber('1,000', '10,000', 6, { whole: true })).toEqual({ value: '10000', caret: 5 });
+    expect(editNumber('1,000', '', 0, { whole: true })).toEqual({ value: '', caret: 0 });
+    expect(editNumber('1,000', 'n/a', 3, { whole: true })).toEqual({ value: '1000', caret: 4 });
+  });
+
+  it('NUM-POINT: on a Russian layout the keys of the marks (б, ю) write the point; full-width digits count', () => {
+    expect(editNumber('12', '12ю', 3)).toEqual({ value: '12.', caret: 3 });
+    expect(editNumber('12', '12Б', 3)).toEqual({ value: '12.', caret: 3 });
+    expect(editNumber('1', '1\uff12', 2)).toEqual({ value: '12', caret: 2 });
+  });
+
+  it('NUM-CARET: a thousands comma selected on its own and deleted leaves the number', () => {
+    expect(editNumber('1,234', '1234', 1, { selection: { start: 1, end: 2 } })).toEqual({
+      value: '1234',
+      caret: 1,
+    });
   });
 });

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef, useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -166,6 +166,72 @@ describe('NumberInput: amounts as the owner types them', () => {
       expect(field()).toHaveValue(shown);
       expect(plain()).toBe(value);
     }
+  });
+
+  it('NUM-PASTE: pasting what is not one number, or a minus, leaves the field as it was', async () => {
+    const user = userEvent.setup();
+    render(<Amount initial="5" />);
+    // Selected whole and replaced: the pasted text starts with the same 5, but is not a number.
+    for (const text of ['5 x 100', '2024-01-05', '-500']) {
+      await user.tripleClick(field());
+      await user.paste(text);
+      expect(field()).toHaveValue('5');
+    }
+    expect(values).toEqual([]);
+  });
+
+  it('NUM-WHOLE: a text set all at once by a script or an autofill is read as one number', () => {
+    render(<Amount initial="1" />);
+    fireEvent.change(field(), { target: { value: '1,500' } });
+    expect(field()).toHaveValue('1,500');
+    expect(plain()).toBe('1500');
+    fireEvent.change(field(), { target: { value: '10,000.5' } });
+    expect(plain()).toBe('10000.5');
+  });
+
+  it('NUM-CARET: a thousands comma selected on its own and deleted leaves the number', async () => {
+    const user = userEvent.setup();
+    render(<Amount initial="1234" />);
+    await user.type(field(), '{Backspace}', { initialSelectionStart: 1, initialSelectionEnd: 2 });
+    expect(field()).toHaveValue('1,234');
+    expect(values).toEqual([]);
+  });
+
+  it('NUM-POINT: on a Russian layout the keys of the marks (б, ю) write the point', async () => {
+    const user = userEvent.setup();
+    render(<Amount />);
+    await user.type(field(), '12ю5');
+    expect(field()).toHaveValue('12.5');
+  });
+
+  it('NUM-IME: digits a keyboard composes show as composed, then join the number grouped', () => {
+    render(<Amount initial="1" />);
+    const input = field();
+    input.focus();
+    input.setSelectionRange(1, 1);
+    fireEvent.compositionStart(input);
+    fireEvent.input(input, { target: { value: '123' }, isComposing: true });
+    expect(input).toHaveValue('123');
+    fireEvent.input(input, { target: { value: '1234' }, isComposing: true });
+    expect(values).toEqual([]);
+    fireEvent.compositionEnd(input);
+    expect(input).toHaveValue('1,234');
+    expect(plain()).toBe('1234');
+  });
+
+  it('NUM-GROUP: a plain decimal placeholder is grouped like a value, other text is kept', () => {
+    render(
+      <>
+        <NumberInput aria-label="Value" value="" placeholder="42526.67" />
+        <NumberInput aria-label="Dust" value="" placeholder="Off" />
+      </>,
+    );
+    expect(screen.getByRole('textbox', { name: 'Value' })).toHaveAttribute(
+      'placeholder',
+      '42,526.67',
+    );
+    expect(screen.getByRole('textbox', { name: 'Dust' })).toHaveAttribute('placeholder', 'Off');
+    expect(screen.getByRole('textbox', { name: 'Dust' })).toHaveAttribute('autocomplete', 'off');
   });
 
   it('NUM-ONLY-NUMBER: letters and a minus are not typed into an amount', async () => {

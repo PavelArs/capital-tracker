@@ -440,7 +440,7 @@ export default function AddAssetDialog({ onClose, onAdded }: Props) {
               {(control) => (
                 <NumberInput
                   {...control}
-                  placeholder="e.g. 150000"
+                  placeholder="e.g. 150,000"
                   value={entry.amount}
                   disabled={balanceUnsure}
                   onValueChange={(value) => update({ amount: value })}
@@ -584,7 +584,7 @@ function ValueField({
         <Affix suffix={currency}>
           <NumberInput
             {...control}
-            placeholder={crypto ? 'e.g. 5000' : 'Same as amount'}
+            placeholder={crypto ? 'e.g. 5,000' : 'Same as amount'}
             value={value}
             disabled={unsure}
             onValueChange={onChange}
