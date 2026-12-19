@@ -734,11 +734,16 @@ export function CloseDepositDialog({
 
 /**
  * The day a close is dated by default: the end of the term, or the last movement after it, since
- * nothing can be taken out before what was recorded; today for a deposit still running.
+ * nothing can be taken out before what was recorded; today for a deposit still running, and for
+ * one emptied early whose end date is still ahead, since a close cannot be dated in the future.
  */
 function closingDay(deposit: DepositDetail): string {
-  const from = deposit.status === 'active' || deposit.endDate === null ? today() : deposit.endDate;
-  // ISO dates sort as text: the latest of them.
+  const now = today();
+  // ISO dates sort as text: the earliest of the end date and today, then the latest of all.
+  const from =
+    deposit.status === 'active' || deposit.endDate === null
+      ? now
+      : ([deposit.endDate, now].sort()[0] ?? now);
   return [from, ...deposit.movements.map((movement) => movement.date)].sort().at(-1) ?? from;
 }
 

@@ -1948,6 +1948,34 @@ describe('DEP-CLOSE: a deposit is closed and kept as history', () => {
     expect(within(dialog).getByLabelText('Closed on')).toHaveValue('2026-10-07');
   });
 
+  it('DEP-CLOSE defaults to today, never to the end date ahead, for a deposit emptied early that still owes interest', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-20T12:00:00Z'));
+    try {
+      const user = userEvent.setup();
+      const early: Deposit = {
+        ...closed(savings),
+        earlyClose: 'keeps-interest',
+        closedOn: '2026-11-10',
+        due: '1500.00',
+        balance: '1500.00',
+        values: rub('1500.00'),
+      };
+      vi.spyOn(depositsApi, 'get').mockResolvedValue(detail(early, { asOf: '2026-11-20' }));
+      open(`/deposits/${savings.id}?currency=RUB`);
+      const note = await screen.findByText(/of interest is still owed/);
+      await user.click(
+        within(note.closest('.ui-banner') as HTMLElement).getByRole('button', {
+          name: 'Close deposit',
+        }),
+      );
+      const dialog = screen.getByRole('dialog', { name: 'Close the deposit' });
+      expect(within(dialog).getByLabelText('Closed on')).toHaveValue('2026-11-20');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('DEP-CLOSE offers closing once the term ended or while a closed deposit owes interest, never on a running deposit or an account', async () => {
     const shown = async (deposit: Deposit) => {
       cleanup();
