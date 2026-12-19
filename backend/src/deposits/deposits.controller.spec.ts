@@ -175,4 +175,27 @@ describe('DEP-PREVIEW: what a deposit would earn, before it is added', () => {
     expect((await preview(terms, '')).status).toBe(401);
     expect(touched).toEqual([]);
   });
+
+  it('DEP-MOVE-PREVIEW previews the terms alone, never where the money comes from', async () => {
+    const from = { fromDepositId: '5b1d9a6e-6d0b-4b6e-9b66-0f1d3c7a1a02' };
+    expect((await preview({ ...terms, ...from })).status).toBe(400);
+    expect(touched).toEqual([]);
+  });
+
+  const close = (body: unknown, cookie = `${SESSION_COOKIE}=${ownerToken}`) =>
+    fetch(base.replace(/preview$/, '5b1d9a6e-6d0b-4b6e-9b66-0f1d3c7a1a03/close'), {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  it('DEP-CLOSE-INPUT takes a request id and a date only, refused before the database', async () => {
+    const requestId = '5b1d9a6e-6d0b-4b6e-9b66-0f1d3c7a1a04';
+    expect((await close({ requestId, date: '2026-10-05' }, '')).status).toBe(401);
+    expect((await close({ date: '2026-10-05' })).status).toBe(400);
+    expect((await close({ requestId, date: '2026-02-30' })).status).toBe(400);
+    expect((await close({ requestId, date: '2026-10-05', amount: '1' })).status).toBe(400);
+    expect((await close({ requestId, date: '2999-01-01' })).status).toBe(422);
+    expect(touched).toEqual([]);
+  });
 });

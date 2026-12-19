@@ -110,9 +110,13 @@ export function endsSoonText(deposit: Deposit, asOf: string): string | null {
 
 /** What needs the owner's eye on a deposit, or null (DEP-ATTENTION). */
 export function attention(deposit: Deposit, asOf: string): string | null {
-  if (deposit.status === 'closed') return null;
+  // DEP-CLOSE: the money is out, but interest the bank still owes keeps it counted until paid.
+  if (deposit.status === 'closed')
+    return /[1-9]/.test(deposit.balance)
+      ? `The money is out; ${money(deposit.balance, deposit.currency)} of interest is still owed. Close the deposit once it is paid to you.`
+      : null;
   if (deposit.status === 'matured')
-    return 'The term has ended. Withdraw the money or start a new deposit.';
+    return 'The term has ended. Move the money to a new deposit, or close this one.';
   if (deposit.endDate) {
     const left = daysBetween(asOf, deposit.endDate);
     if (left <= ENDING_SOON_DAYS)

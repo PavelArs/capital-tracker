@@ -18,6 +18,7 @@ import { recordDepositEvent } from './deposit-events';
 import {
   parseAsOfDate,
   parseCheck,
+  parseClose,
   parseDeposit,
   parseDepositPreview,
   parseMovement,
@@ -37,6 +38,7 @@ import {
   payoutSchedules,
   previewDeposit,
   projectDeposit,
+  takeOut,
 } from './deposit-interest';
 import {
   chartDates,
@@ -133,10 +135,11 @@ export class DepositsService {
   async create(ownerId: string, raw: unknown) {
     const owner = parseUuid(ownerId);
     // A stored quarterly schedule is read as a retry of an earlier request only (below).
-    const { requestId, ...input } = parseDeposit(raw, payoutSchedules);
+    const { requestId, fromDepositId, ...input } = parseDeposit(raw, payoutSchedules);
     // A term deposit's payload is what it was before kinds, so a retry of an earlier request matches.
     const { kind: _kind, ...terms } = input;
-    const payload = JSON.stringify(input.kind === 'account' ? input : terms);
+    const entered = input.kind === 'account' ? input : terms;
+    const payload = JSON.stringify(fromDepositId ? { ...entered, fromDepositId } : entered);
     if (input.startDate > moscowDate(new Date()))
       throw new UnprocessableEntityException('Start date is in the future');
     const id = await this.source.transaction(async (manager) => {
@@ -178,23 +181,40 @@ export class DepositsService {
       // Quarterly is no longer offered: it is accepted only as the retry of a deposit made before.
       if (input.payout === 'quarterly') throw new BadRequestException('Invalid deposit input');
       const depositId = created[0].id;
+      // DEP-MOVE: the deposit the money comes from; a refusal undoes the new one with the rest.
+      const from = fromDepositId
+        ? await this.moveSource(manager, owner, fromDepositId, input)
+        : null;
       // An account entered without a rate has no rate: it earns nothing, and its figures show 0.
       if (input.ratePercent !== null)
         await manager.query(
           'INSERT INTO bank_deposit_rates ("ownerId", "depositId", "effectiveFrom", "ratePercent") VALUES ($1,$2,$3,$4)',
           [owner, depositId, input.startDate, input.ratePercent],
         );
+      const opening = from ? `Moved from ${from.stored.deposit.name}` : null;
       await manager.query(
         `INSERT INTO bank_deposit_movements (id, "ownerId", "depositId", "requestId", "canonicalPayload",
-           "occurredOn", kind, amount, "position")
-         VALUES ($1,$2,$3,$4,'opening',$5,'topup',$6,1)`,
-        [randomUUID(), owner, depositId, randomUUID(), input.startDate, input.amount],
+           "occurredOn", kind, amount, comment, "position")
+         VALUES ($1,$2,$3,$4,'opening',$5,'topup',$6,$7,1)`,
+        [randomUUID(), owner, depositId, randomUUID(), input.startDate, input.amount, opening],
       );
       await recordDepositEvent(manager, owner, depositId, 'opened', {
         occurredOn: input.startDate,
         amount: input.amount,
         ratePercent: input.ratePercent,
+        comment: opening,
       });
+      // The same amount leaves the old deposit that day, so the money is counted once.
+      if (from)
+        await this.recordMovements(
+          manager,
+          owner,
+          from.stored.deposit.id,
+          from.legs,
+          payload,
+          randomUUID(),
+          `Moved to ${input.name}`,
+        );
       return depositId;
     });
     return this.get(owner, id, undefined);
@@ -252,29 +272,15 @@ export class DepositsService {
       ]);
       if (firstImpossibleMovement(termsOf(stored), next) !== -1)
         throw new UnprocessableEntityException('The deposit could not have had this movement');
-      await manager.query(
-        `INSERT INTO bank_deposit_movements (id, "ownerId", "depositId", "requestId", "canonicalPayload",
-           "occurredOn", kind, amount, comment, "position")
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,
-           (SELECT coalesce(max("position"), 0) + 1 FROM bank_deposit_movements WHERE "depositId"=$3))`,
-        [
-          randomUUID(),
-          owner,
-          depositId,
-          requestId,
-          payload,
-          input.date,
-          input.kind,
-          input.amount,
-          input.comment,
-        ],
+      await this.recordMovements(
+        manager,
+        owner,
+        depositId,
+        [{ date: input.date, kind: input.kind, amount: input.amount }],
+        payload,
+        requestId,
+        input.comment,
       );
-      await recordDepositEvent(manager, owner, depositId, 'movement-added', {
-        occurredOn: input.date,
-        movementKind: input.kind,
-        amount: input.amount,
-        comment: input.comment,
-      });
     });
     return this.get(owner, depositId, undefined);
   }
@@ -381,6 +387,48 @@ export class DepositsService {
     return this.get(owner, depositId, undefined);
   }
 
+  /**
+   * DEP-CLOSE: one command takes everything left in a term deposit out on a day, the money and
+   * then the interest still due, so it is closed and kept as history that counts nothing. Its
+   * request id is the first movement's, so a retry finds what it recorded.
+   */
+  async close(ownerId: string, id: string, raw: unknown) {
+    const owner = parseUuid(ownerId);
+    const depositId = parseUuid(id);
+    const { requestId, date } = parseClose(raw);
+    const payload = JSON.stringify({ depositId, close: date });
+    if (date > moscowDate(new Date()))
+      throw new UnprocessableEntityException('Date is in the future');
+    await this.source.transaction(async (manager) => {
+      const stored = await this.locked(manager, owner, depositId);
+      await refuseRetiredCommand(manager, owner, 'deposit-movement', requestId);
+      const [earlier]: { canonicalPayload: string }[] = await manager.query(
+        'SELECT "canonicalPayload" FROM bank_deposit_movements WHERE "ownerId"=$1 AND "requestId"=$2',
+        [owner, requestId],
+      );
+      if (earlier) {
+        // The same request again, e.g. a retry after a lost answer: already recorded.
+        if (earlier.canonicalPayload !== payload)
+          throw new ConflictException('This request was already used for a different movement');
+        return;
+      }
+      if (stored.deposit.kind === 'account')
+        throw new UnprocessableEntityException(
+          'An account stays open; record a withdrawal to take its money out',
+        );
+      if (date < stored.deposit.startDate)
+        throw new UnprocessableEntityException('The date is before the deposit started');
+      const terms = termsOf(stored);
+      const movements = movementsOf(stored);
+      const legs = takeOut(terms, movements, date, null) ?? [];
+      if (legs.length === 0) throw new ConflictException('Nothing is left in the deposit');
+      if (firstImpossibleMovement(terms, withMovements(movements, legs)) !== -1)
+        throw new ConflictException('A later movement depends on the money in the deposit');
+      await this.recordMovements(manager, owner, depositId, legs, payload, requestId, null);
+    });
+    return this.get(owner, depositId, undefined);
+  }
+
   async remove(ownerId: string, id: string) {
     const owner = parseUuid(ownerId);
     const depositId = parseUuid(id);
@@ -403,6 +451,74 @@ export class DepositsService {
       ]);
     });
     return { id: depositId, deleted: true };
+  }
+
+  /**
+   * DEP-MOVE: the deposit a new one takes its opening amount from, locked, and the movements that
+   * take that amount out of it on the new deposit's opening day. Refused unless it is the
+   * owner's, in the same currency, and held that much then with every later movement still possible.
+   */
+  private async moveSource(
+    manager: EntityManager,
+    owner: string,
+    fromId: string,
+    input: { currency: DepositCurrency; startDate: string; amount: string },
+  ) {
+    const stored = await this.locked(manager, owner, fromId);
+    if (stored.deposit.currency !== input.currency)
+      throw new UnprocessableEntityException('Money moves only between deposits in one currency');
+    if (input.startDate < stored.deposit.startDate)
+      throw new UnprocessableEntityException(
+        'The deposit the money comes from had not started on that day',
+      );
+    const terms = termsOf(stored);
+    const movements = movementsOf(stored);
+    const legs = takeOut(terms, movements, input.startDate, input.amount);
+    if (legs === null || firstImpossibleMovement(terms, withMovements(movements, legs)) !== -1)
+      throw new UnprocessableEntityException(
+        'The deposit the money comes from did not hold that much on that day',
+      );
+    return { stored, legs };
+  }
+
+  /**
+   * Records movements of one deposit after those already recorded, each with its History event.
+   * The first carries the command's request id; the others get their own, as an opening does.
+   */
+  private async recordMovements(
+    manager: EntityManager,
+    owner: string,
+    depositId: string,
+    movements: readonly DepositMovement[],
+    payload: string,
+    requestId: string,
+    comment: string | null,
+  ) {
+    for (const [index, movement] of movements.entries()) {
+      await manager.query(
+        `INSERT INTO bank_deposit_movements (id, "ownerId", "depositId", "requestId", "canonicalPayload",
+           "occurredOn", kind, amount, comment, "position")
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,
+           (SELECT coalesce(max("position"), 0) + 1 FROM bank_deposit_movements WHERE "depositId"=$3))`,
+        [
+          randomUUID(),
+          owner,
+          depositId,
+          index === 0 ? requestId : randomUUID(),
+          payload,
+          movement.date,
+          movement.kind,
+          movement.amount,
+          comment,
+        ],
+      );
+      await recordDepositEvent(manager, owner, depositId, 'movement-added', {
+        occurredOn: movement.date,
+        movementKind: movement.kind,
+        amount: movement.amount,
+        comment,
+      });
+    }
   }
 
   private async converters(manager: EntityManager) {
@@ -762,6 +878,14 @@ const firstRateDay = (stored: Stored): string | undefined =>
 
 /** A snapshot may look one year ahead; the figures are replayed day by day up to it. */
 const latestSnapshot = (today: string) => `${Number(today.slice(0, 4)) + 1}${today.slice(4)}`;
+
+/** The recorded movements with new ones of one day placed after those already on that day. */
+function withMovements(
+  movements: readonly DepositMovement[],
+  added: readonly DepositMovement[],
+): DepositMovement[] {
+  return stableByDate([...movements, ...added]);
+}
 
 /** Movements in date order, equal dates keeping the order they were given. */
 function stableByDate(movements: DepositMovement[]): DepositMovement[] {

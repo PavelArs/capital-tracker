@@ -143,10 +143,15 @@ export interface NewDeposit {
   earlyClose: EarlyClose;
   ratePercent: string | null;
   amount: string;
+  /**
+   * DEP-MOVE: the deposit the amount comes from, taken out of it on the opening day in the same
+   * request, so the money is counted once; absent for new money from outside the app.
+   */
+  fromDepositId?: string;
 }
 
-/** The terms of a deposit being entered: what adding it sends, without the request id. */
-export type DepositTerms = Omit<NewDeposit, 'requestId'>;
+/** The terms of a deposit being entered: what adding it sends, without the request id or source. */
+export type DepositTerms = Omit<NewDeposit, 'requestId' | 'fromDepositId'>;
 
 /** DEP-PREVIEW: what a deposit being entered would come to, as exact decimal strings. */
 export interface DepositPreview {
@@ -199,6 +204,13 @@ export const depositsApi = {
         `${one(id)}/movements/${encodeURIComponent(movementId)}`,
       )
     ).data,
+
+  /**
+   * DEP-CLOSE: takes everything left out on the day, the money and then the interest still due,
+   * so the deposit is closed and kept as history; a retry of the same request records nothing more.
+   */
+  close: async (id: string, close: { requestId: string; date: string }): Promise<DepositDetail> =>
+    (await apiClient.post<DepositDetail>(`${one(id)}/close`, close)).data,
 
   addRate: async (
     id: string,

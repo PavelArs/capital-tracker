@@ -8,6 +8,7 @@ import {
   nextPayout,
   payoutDates,
   projectDeposit,
+  takeOut,
 } from './deposit-interest';
 
 const terms = (change: Partial<DepositTerms> = {}): DepositTerms => ({
@@ -325,9 +326,10 @@ describe('interest paid out after the term or the closure', () => {
     expect(firstImpossibleMovement(atEnd, movements)).toBe(2);
   });
 
-  it('refuses a top-up on the end date but lets the money be taken out that day', () => {
+  it('refuses a top-up on or after the end date but lets the money be taken out then', () => {
     const held: DepositMovement[] = [topup('2026-01-01', '100000')];
     expect(firstImpossibleMovement(atEnd, [...held, topup('2026-02-01', '10')])).toBe(1);
+    expect(firstImpossibleMovement(atEnd, [...held, topup('2026-02-20', '10')])).toBe(1);
     expect(firstImpossibleMovement(atEnd, [...held, topup('2026-01-31', '10')])).toBe(-1);
     expect(
       firstImpossibleMovement(atEnd, [
@@ -335,12 +337,13 @@ describe('interest paid out after the term or the closure', () => {
         { date: '2026-02-01', kind: 'withdrawal', amount: '100000' },
       ]),
     ).toBe(-1);
+    // DEP-CLOSE-AFTER-TERM: the money waits in the deposit after its term until it is taken out.
     expect(
       firstImpossibleMovement(atEnd, [
         ...held,
         { date: '2026-02-02', kind: 'withdrawal', amount: '100000' },
       ]),
-    ).toBe(1);
+    ).toBe(-1);
   });
 
   it('refuses money moved on the day the whole deposit was withdrawn', () => {
@@ -351,6 +354,131 @@ describe('interest paid out after the term or the closure', () => {
     expect(firstImpossibleMovement(terms(), closing)).toBe(-1);
     expect(firstImpossibleMovement(terms(), [...closing, topup('2026-01-20', '500')])).toBe(2);
     expect(firstImpossibleMovement(terms(), [...closing, topup('2026-01-21', '500')])).toBe(2);
+  });
+});
+
+describe('DEP-CLOSE-AFTER-TERM: the money waits in a deposit whose term ended', () => {
+  const kept = terms({ payout: 'at-end', endDate: '2026-02-01', capitalized: true });
+  const paying = terms({ payout: 'at-end', endDate: '2026-02-01' });
+  const held: DepositMovement[] = [topup('2026-01-01', '100000')];
+  const out = (date: string, amount: string): DepositMovement => ({
+    date,
+    kind: 'withdrawal',
+    amount,
+  });
+
+  it('takes part of it out after the end date and earns nothing more on the rest', () => {
+    const movements = [...held, out('2026-02-10', '50000')];
+    expect(firstImpossibleMovement(kept, movements)).toBe(-1);
+    expect(projectDeposit(kept, movements, '2026-02-09').balance).toBe('101019.18');
+    const after = projectDeposit(kept, movements, '2026-03-01');
+    expect(after.principal).toBe('51019.18');
+    expect(after.balance).toBe('51019.18');
+    expect(after.closedOn).toBeNull();
+    expect(depositBalances(kept, movements, ['2026-02-09', '2026-03-01'])).toEqual(
+      new Map([
+        ['2026-02-09', canonicalDecimalToAtoms('101019.18')],
+        ['2026-03-01', canonicalDecimalToAtoms('51019.18')],
+      ]),
+    );
+  });
+
+  it('closes on the day all of it is taken out, with nothing forfeited', () => {
+    const movements = [...held, out('2026-02-10', '101019.18')];
+    const result = projectDeposit(kept, movements, '2026-03-01');
+    expect(result.closedOn).toBe('2026-02-10');
+    expect(result.balance).toBe('0.00');
+    expect(result.interestPosted).toBe('1019.18');
+    expect(result.interestForfeited).toBe('0.00');
+    expect(depositBalances(kept, movements, ['2026-03-01']).get('2026-03-01')).toBe(0n);
+    expect(firstImpossibleMovement(kept, [...movements, out('2026-02-11', '1')])).toBe(2);
+  });
+
+  it('keeps the interest due of a paying deposit after its money is taken out', () => {
+    const result = projectDeposit(paying, [...held, out('2026-02-10', '100000')], '2026-03-01');
+    expect(result.closedOn).toBe('2026-02-10');
+    expect(result.due).toBe('1019.18');
+    expect(result.balance).toBe('1019.18');
+  });
+
+  it('refuses taking out more than it holds after the term', () => {
+    expect(firstImpossibleMovement(kept, [...held, out('2026-02-10', '101019.19')])).toBe(1);
+  });
+});
+
+describe('DEP-CLOSE: takeOut, the movements that take money out of a deposit on a day', () => {
+  const kept = terms({ payout: 'at-end', endDate: '2026-02-01', capitalized: true });
+  const paying = terms({ payout: 'at-end', endDate: '2026-02-01' });
+  const held: DepositMovement[] = [topup('2026-01-01', '100000')];
+  const out = (date: string, amount: string): DepositMovement => ({
+    date,
+    kind: 'withdrawal',
+    amount,
+  });
+  const paid = (date: string, amount: string): DepositMovement => ({
+    date,
+    kind: 'interest-payout',
+    amount,
+  });
+
+  it('takes everything out of a deposit whose term ended: its money, then the interest due', () => {
+    expect(takeOut(paying, held, '2026-02-10', null)).toEqual([
+      out('2026-02-10', '100000.00'),
+      paid('2026-02-10', '1019.18'),
+    ]);
+    expect(takeOut(kept, held, '2026-02-10', null)).toEqual([out('2026-02-10', '101019.18')]);
+  });
+
+  it('closes a running deposit early under its own rule', () => {
+    // January's interest was posted on 1 February; keeping it adds the 10 days since.
+    expect(takeOut(terms({ earlyClose: 'keeps-interest' }), held, '2026-02-11', null)).toEqual([
+      out('2026-02-11', '100000.00'),
+      paid('2026-02-11', '1347.95'),
+    ]);
+    expect(takeOut(terms(), held, '2026-02-11', null)).toEqual([
+      out('2026-02-11', '100000.00'),
+      paid('2026-02-11', '1019.18'),
+    ]);
+  });
+
+  it('takes an amount from the money first, then from the interest due', () => {
+    expect(takeOut(paying, held, '2026-02-10', '100500')).toEqual([
+      out('2026-02-10', '100000.00'),
+      paid('2026-02-10', '500.00'),
+    ]);
+    expect(takeOut(paying, held, '2026-02-10', '30000')).toEqual([out('2026-02-10', '30000.00')]);
+  });
+
+  it('counts the movements recorded up to that day', () => {
+    const payout = [...held, paid('2026-02-03', '1019.18')];
+    expect(takeOut(paying, payout, '2026-02-10', null)).toEqual([out('2026-02-10', '100000.00')]);
+    const emptied = [...payout, out('2026-02-10', '100000')];
+    expect(takeOut(paying, emptied, '2026-02-20', null)).toEqual([]);
+  });
+
+  it('DEP-ACCOUNT moves no more than an account with missing interest is known to hold', () => {
+    const floor = (capitalized: boolean) =>
+      terms({
+        kind: 'account',
+        endDate: null,
+        capitalized,
+        earlyClose: 'keeps-interest',
+        rates: [{ effectiveFrom: '2026-03-01', ratePercent: '12' }],
+      });
+    for (const capitalized of [true, false]) {
+      expect(takeOut(floor(capitalized), held, '2026-02-10', '100000.01')).toBeNull();
+      expect(takeOut(floor(capitalized), held, '2026-02-10', '100000')).toEqual([
+        out('2026-02-10', '100000.00'),
+      ]);
+    }
+  });
+
+  it('gives nothing for more than is held', () => {
+    expect(takeOut(paying, held, '2026-02-10', '101019.19')).toBeNull();
+    expect(takeOut(paying, held, '2026-02-10', '101019.18')).toEqual([
+      out('2026-02-10', '100000.00'),
+      paid('2026-02-10', '1019.18'),
+    ]);
   });
 });
 

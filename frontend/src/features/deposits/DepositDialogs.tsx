@@ -1,5 +1,6 @@
 import {
   type DayBasis,
+  type Deposit,
   type DepositCurrency,
   type DepositDetail,
   type DepositKind,
@@ -20,6 +21,7 @@ import { FormDialog, hasProblems, type Problems, useShownProblem } from '@/ui/Fo
 import { Affix, Input, Select } from '@/ui/inputs';
 import { SegmentedControl } from '@/ui/SegmentedControl';
 import { Toggle } from '@/ui/Toggle';
+import { sumDecimals } from '@/utils/decimal';
 import { requestFailure } from '@/utils/request-failure';
 import { useAttempt } from '../accounting/feedback';
 import { Icon } from '../shell/icons';
@@ -296,23 +298,62 @@ function endDateProblem(endDate: string, startDate: string, payout: PayoutSchedu
     : null;
 }
 
-/** DEP-TERMS: a deposit is entered once; the app computes the rest. */
+/**
+ * What can leave a deposit today: its money and the interest posted and still due, without the
+ * interest earned since the last posting, which closing early may lose.
+ */
+function movable(deposit: Deposit): string {
+  const [whole, cents = ''] = sumDecimals([deposit.principal, deposit.due ?? '0']).split('.');
+  // Written to the cent, as the bank and the amount field write it.
+  return `${whole}.${cents.padEnd(2, '0')}`;
+}
+
+/** "Savings A, ₽103,024": a deposit the money can come from, with what can leave it. */
+const sourceText = (deposit: Deposit) =>
+  `${deposit.name}, ${money(movable(deposit), deposit.currency)}`;
+
+/** Where the amount comes from, and what taking all of a running term deposit does to it. */
+function sourceHint(source: Deposit | undefined): string {
+  if (!source) return 'Pick a deposit if the money comes from one, so it is not counted twice.';
+  const moved = `The amount leaves ${source.name} on the opening day, so it is not counted twice.`;
+  return source.status === 'active' && source.kind !== 'account'
+    ? `${moved} Taking all of it closes it early: it ${earlyCloseText[source.earlyClose].toLowerCase()}.`
+    : moved;
+}
+
+/**
+ * DEP-TERMS: a deposit is entered once; the app computes the rest. DEP-MOVE: its opening amount
+ * can come from another deposit, which the same request takes it out of on the opening day.
+ */
 export function AddDepositDialog({
   banks = [],
+  sources = [],
+  from,
   onClose,
   onSaved,
 }: {
   /** The banks of the deposits already entered, offered as one-tap choices. */
   banks?: readonly string[];
+  /** The deposits still open, which the money can come from. */
+  sources?: readonly Deposit[];
+  /** The deposit whose money is moved: its bank, currency and, once its term ended, all it holds. */
+  from?: Deposit;
   onClose: () => void;
   onSaved: (deposit: DepositDetail) => void;
 }) {
   const id = useId();
   const [kind, setKind] = useState<DepositKind>('term-deposit');
   const [name, setName] = useState('');
-  const [bank, setBank] = useState('');
-  const [currency, setCurrency] = useState<DepositCurrency>('RUB');
-  const [amount, setAmount] = useState('');
+  const [bank, setBank] = useState(from?.bank ?? '');
+  const [currency, setCurrency] = useState<DepositCurrency>(from?.currency ?? 'RUB');
+  const [amount, setAmount] = useState(from && from.status !== 'active' ? movable(from) : '');
+  const [fromId, setFromId] = useState(from?.id ?? '');
+  const offered = [...(from ? [from] : []), ...sources.filter((source) => source.id !== from?.id)];
+  // Money moves only between deposits in one currency, from one that still holds some.
+  const choices = offered.filter(
+    (source) => source.currency === currency && /[1-9]/.test(source.balance),
+  );
+  const source = choices.find((choice) => choice.id === fromId);
   const [rate, setRate] = useState('');
   const [startDate, setStartDate] = useState(today());
   const [endDate, setEndDate] = useState('');
@@ -366,7 +407,8 @@ export function AddDepositDialog({
       size="wide"
       onClose={onClose}
       onSubmit={async () => {
-        const body: NewDeposit = { requestId: attempt(entries), ...entries };
+        const sent = source ? { ...entries, fromDepositId: source.id } : entries;
+        const body: NewDeposit = { requestId: attempt(sent), ...sent };
         onSaved(await depositsApi.create(body));
       }}
     >
@@ -423,8 +465,21 @@ export function AddDepositDialog({
           options={currencies}
           value={currency}
           onChange={setCurrency}
+          disabled={source !== undefined}
         />
       </div>
+      {choices.length > 0 && (
+        <Choice
+          label="Money from"
+          value={source?.id ?? ''}
+          options={[
+            ['', 'New money, from outside the app'],
+            ...choices.map((choice) => [choice.id, sourceText(choice)] as const),
+          ]}
+          onChange={setFromId}
+          hint={sourceHint(source)}
+        />
+      )}
       <div className="ui-field-row">
         <Text
           label="Amount put in"
@@ -632,6 +687,64 @@ export function CheckDialog({
       </div>
     </FormDialog>
   );
+}
+
+/**
+ * DEP-CLOSE: everything left in a term deposit is taken out on a day, in one request, so it is
+ * kept as closed history and counts nothing. A deposit whose term ended closes on its end date
+ * unless another day is chosen.
+ */
+export function CloseDepositDialog({
+  deposit,
+  onClose,
+  onSaved,
+}: {
+  deposit: DepositDetail;
+  onClose: () => void;
+  onSaved: (deposit: DepositDetail) => void;
+}) {
+  const [date, setDate] = useState(() => closingDay(deposit));
+  const attempt = useAttempt();
+  // After the term, or once the money is out, what is left no longer changes, so it is said; before
+  // the end date the early-close rule decides the interest.
+  const settled =
+    deposit.status === 'closed' || (deposit.endDate !== null && date >= deposit.endDate);
+  const what = settled
+    ? `Takes out everything left in it that day: ${money(deposit.balance, deposit.currency)}.`
+    : `Takes out everything left in it that day. Closed before its end date, it ${earlyCloseText[
+        deposit.earlyClose
+      ].toLowerCase()}.`;
+  return (
+    <FormDialog
+      title="Close the deposit"
+      note={`${what} The deposit stays in Banks under Closed, with its history, and no longer counts.`}
+      submit="Close deposit"
+      problems={() => ({ date: dateProblem(date) })}
+      failure={failure}
+      onClose={onClose}
+      onSubmit={async () => {
+        const entries = { date };
+        onSaved(await depositsApi.close(deposit.id, { requestId: attempt(entries), ...entries }));
+      }}
+    >
+      <DateField label="Closed on" name="date" value={date} onChange={setDate} />
+    </FormDialog>
+  );
+}
+
+/**
+ * The day a close is dated by default: the end of the term, or the last movement after it, since
+ * nothing can be taken out before what was recorded; today for a deposit still running, and for
+ * one emptied early whose end date is still ahead, since a close cannot be dated in the future.
+ */
+function closingDay(deposit: DepositDetail): string {
+  const now = today();
+  // ISO dates sort as text: the earliest of the end date and today, then the latest of all.
+  const from =
+    deposit.status === 'active' || deposit.endDate === null
+      ? now
+      : ([deposit.endDate, now].sort()[0] ?? now);
+  return [from, ...deposit.movements.map((movement) => movement.date)].sort().at(-1) ?? from;
 }
 
 /** DEP-RATE: the bank changed the rate during the term. */

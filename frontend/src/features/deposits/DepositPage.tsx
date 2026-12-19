@@ -32,7 +32,14 @@ import { PageSkeleton } from '../shell/Skeleton';
 import { useCachedRead } from '../shell/useCachedRead';
 import { useValueView } from '../shell/value-view';
 import DepositChart from './DepositChart';
-import { CheckDialog, DeleteDepositDialog, MovementDialog, RateDialog } from './DepositDialogs';
+import {
+  AddDepositDialog,
+  CheckDialog,
+  CloseDepositDialog,
+  DeleteDepositDialog,
+  MovementDialog,
+  RateDialog,
+} from './DepositDialogs';
 import DepositIcon from './DepositIcon';
 import {
   attention,
@@ -54,7 +61,7 @@ import {
 import '../shell/shell-page.css';
 import './deposits.css';
 
-type Dialog = 'movement' | 'check' | 'rate' | 'delete' | null;
+type Dialog = 'movement' | 'check' | 'rate' | 'close' | 'move' | 'delete' | null;
 
 /** The interest posted so far, newest first, five periods a page: a daily deposit has many. */
 function InterestPeriods({
@@ -247,13 +254,43 @@ function missingInterestText(deposit: DepositDetail): string {
   return `Interest before ${dateText(firstRateDate(deposit.rates))} is not counted: no rate was entered for those days.${deposit.capitalized ? ' Later interest also depends on those missing amounts.' : ''} Enter the rate from ${dateText(deposit.startDate)} to count them.`;
 }
 
-/** What needs the owner's attention, and why the interest is not counted. */
-function DepositNotes({ deposit }: { deposit: DepositDetail }) {
+/**
+ * What needs the owner's attention, and why the interest is not counted. A deposit whose term
+ * ended offers what comes next: its money moves to a new deposit, or it is closed (DEP-CLOSE).
+ */
+function DepositNotes({
+  deposit,
+  onDialog,
+}: {
+  deposit: DepositDetail;
+  onDialog: (dialog: Dialog) => void;
+}) {
   const note = attention(deposit, deposit.asOf);
   return (
     <>
       {note && (
-        <Banner tone="warn" role="status">
+        <Banner
+          tone="warn"
+          role="status"
+          action={
+            deposit.status === 'matured' ? (
+              <span className="deposit-next">
+                <Button size="sm" variant="secondary" onClick={() => onDialog('move')}>
+                  Move to a new deposit
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => onDialog('close')}>
+                  Close deposit
+                </Button>
+              </span>
+            ) : (
+              deposit.status === 'closed' && (
+                <Button size="sm" variant="secondary" onClick={() => onDialog('close')}>
+                  Close deposit
+                </Button>
+              )
+            )
+          }
+        >
           {note}
         </Banner>
       )}
@@ -590,6 +627,14 @@ function OpenDialog({
         }
       />
     );
+  if (dialog === 'close')
+    return (
+      <CloseDepositDialog
+        deposit={deposit}
+        onClose={onClose}
+        onSaved={(next) => onSaved(next, 'Deposit closed')}
+      />
+    );
   if (dialog === 'rate')
     return (
       <RateDialog
@@ -700,7 +745,7 @@ export default function DepositPage() {
               </>
             }
           />
-          <DepositNotes deposit={deposit} />
+          <DepositNotes deposit={deposit} onDialog={setDialog} />
           <DepositStats deposit={deposit} own={own} basis={basis} showReal={showReal} real={real} />
 
           {deposit.chart && deposit.chart.length > 0 && (
@@ -733,17 +778,29 @@ export default function DepositPage() {
             </span>
           </div>
 
-          <OpenDialog
-            dialog={dialog}
-            deposit={deposit}
-            own={own}
-            onClose={() => setDialog(null)}
-            onSaved={saved}
-            onDeleted={() => {
-              toast.show({ tone: 'success', title: 'Deposit deleted' });
-              navigate(back);
-            }}
-          />
+          {dialog === 'move' ? (
+            <AddDepositDialog
+              from={deposit}
+              onClose={() => setDialog(null)}
+              onSaved={(created) => {
+                setDialog(null);
+                toast.show({ tone: 'success', title: 'Money moved to the new deposit' });
+                navigate(withCurrency(`/deposits/${created.id}`, asked));
+              }}
+            />
+          ) : (
+            <OpenDialog
+              dialog={dialog}
+              deposit={deposit}
+              own={own}
+              onClose={() => setDialog(null)}
+              onSaved={saved}
+              onDeleted={() => {
+                toast.show({ tone: 'success', title: 'Deposit deleted' });
+                navigate(back);
+              }}
+            />
+          )}
         </>
       )}
     </div>

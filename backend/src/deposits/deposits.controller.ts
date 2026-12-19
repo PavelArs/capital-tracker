@@ -47,6 +47,12 @@ export class DepositsController {
     return this.deposits.removeMovement(owner.userId, id, movementId);
   }
 
+  /** DEP-CLOSE: takes everything left out on a day, so the deposit is kept as closed history. */
+  @Post(':id/close')
+  close(@CurrentUser() owner: OwnerIdentity, @Param('id') id: string, @Body() body: unknown) {
+    return this.deposits.close(owner.userId, id, body);
+  }
+
   @Post(':id/rates')
   addRate(@CurrentUser() owner: OwnerIdentity, @Param('id') id: string, @Body() body: unknown) {
     return this.deposits.addRate(owner.userId, id, body);
