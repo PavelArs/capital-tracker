@@ -1,5 +1,15 @@
 # Production dependency security record
 
+## Axios 1.22.0 patch-group update — 2026-12-20
+
+Dependabot's npm minor-and-patch group (#473) moved backend and frontend to exact
+**Axios 1.22.0**. Main CI run
+[50600340412](https://github.com/PavelArs/capital-tracker/actions/runs/50600340412) then
+failed the `probes-1` shard on `'1.22.0' !== '1.21.1'`: the release-image provider probe
+(`tests/e2e/provider-proxy.cjs`) still asserted the old version. It now asserts 1.22.0, and
+`node tests/transport/axios-http-characterization.cjs 1.22.0` passed 5/5 backend adapter
+checks.
+
 ## cross-spawn and Alpine base packages — 2026-12-02
 
 Main CI run [46910926258](https://github.com/PavelArs/capital-tracker/actions/runs/46910926258)
