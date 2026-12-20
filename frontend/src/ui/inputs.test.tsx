@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createRef, useState } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { createRef, type KeyboardEvent, useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Affix, Input, NumberInput, Select, Textarea } from './inputs';
 
 afterEach(cleanup);
@@ -53,7 +53,15 @@ describe('Input, Select, Textarea and Affix', () => {
 });
 
 /** An amount field held by its form, as every dialog holds one; `values` records what it was told. */
-function Amount({ initial = '', signed = false }: { initial?: string; signed?: boolean }) {
+function Amount({
+  initial = '',
+  signed = false,
+  onKeyDown,
+}: {
+  initial?: string;
+  signed?: boolean;
+  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+}) {
   const [value, setValue] = useState(initial);
   return (
     <>
@@ -61,6 +69,7 @@ function Amount({ initial = '', signed = false }: { initial?: string; signed?: b
         aria-label="Amount"
         value={value}
         signed={signed}
+        onKeyDown={onKeyDown}
         onValueChange={(next) => {
           values.push(next);
           setValue(next);
@@ -69,6 +78,9 @@ function Amount({ initial = '', signed = false }: { initial?: string; signed?: b
       <output aria-label="Plain value">{value}</output>
       <button type="button" onClick={() => setValue('40')}>
         Use 40
+      </button>
+      <button type="button" onClick={() => setValue('12')}>
+        Use 12
       </button>
     </>
   );
@@ -261,7 +273,7 @@ describe('NumberInput: amounts as the owner types them', () => {
     expect(field()).toHaveValue('15');
   });
 
-  it('NUM-UNDO: Cmd+Z on a Mac, also with a Russian layout on, undoes a paste', async () => {
+  it('NUM-UNDO: Cmd+Z undoes a paste on a Mac, and Cmd+Shift+Z with a Russian layout brings it back', async () => {
     const user = userEvent.setup();
     render(<Amount initial="7" />);
     await user.tripleClick(field());
@@ -312,6 +324,111 @@ describe('NumberInput: amounts as the owner types them', () => {
     await user.keyboard('{Control>}z{/Control}');
     expect(field()).toHaveValue('40');
     expect(plain()).toBe('40');
+  });
+
+  it('NUM-UNDO: nor when the form then puts back the very value that was typed', async () => {
+    const user = userEvent.setup();
+    render(<Amount />);
+    await user.type(field(), '12');
+    await user.click(screen.getByRole('button', { name: 'Use 40' }));
+    await user.click(screen.getByRole('button', { name: 'Use 12' }));
+    await user.click(field());
+    await user.keyboard('{Control>}z{/Control}');
+    expect(field()).toHaveValue('12');
+    expect(plain()).toBe('12');
+  });
+
+  it('NUM-UNDO: the letter Z undoes whatever key it sits on (German, French layouts)', () => {
+    render(<Amount initial="7" />);
+    fireEvent.change(field(), { target: { value: '78' } });
+    expect(field()).toHaveValue('78');
+    // German: Z is where Y is on a US keyboard.
+    fireEvent.keyDown(field(), { key: 'z', code: 'KeyY', ctrlKey: true });
+    expect(field()).toHaveValue('7');
+    fireEvent.keyDown(field(), { key: 'y', code: 'KeyZ', ctrlKey: true });
+    expect(field()).toHaveValue('78');
+    // French: Z is where W is.
+    fireEvent.keyDown(field(), { key: 'z', code: 'KeyW', ctrlKey: true });
+    expect(field()).toHaveValue('7');
+    // Dvorak: Ctrl+F sits on the Y key and stays the browser's Find.
+    expect(fireEvent.keyDown(field(), { key: 'f', code: 'KeyY', ctrlKey: true })).toBe(true);
+    expect(field()).toHaveValue('7');
+  });
+
+  it('NUM-UNDO: typing over a selection is one step with what follows it', async () => {
+    const user = userEvent.setup();
+    render(<Amount initial="7" />);
+    await user.tripleClick(field());
+    await user.keyboard('89');
+    expect(field()).toHaveValue('89');
+    await user.keyboard('{Control>}z{/Control}');
+    expect(field()).toHaveValue('7');
+  });
+
+  it('NUM-UNDO: a paste, or typing after the caret moved, is a step of its own', async () => {
+    const user = userEvent.setup();
+    render(<Amount />);
+    await user.type(field(), '12');
+    await user.paste('3');
+    expect(field()).toHaveValue('123');
+    await user.keyboard('{Home}9');
+    expect(field()).toHaveValue('9,123');
+    await user.keyboard('{Control>}z{/Control}');
+    expect(field()).toHaveValue('123');
+    await user.keyboard('{Control>}z{/Control}');
+    expect(field()).toHaveValue('12');
+    await user.keyboard('{Control>}z{/Control}');
+    expect(field()).toHaveValue('');
+  });
+
+  it('NUM-UNDO: AltGr, a composing keyboard and Cmd+Y are left alone, and the caller still hears them', () => {
+    const own = vi.fn();
+    render(<Amount initial="7" onKeyDown={own} />);
+    fireEvent.change(field(), { target: { value: '78' } });
+    const press = (init: KeyboardEventInit) => fireEvent.keyDown(field(), init);
+    // fireEvent returns false when a listener cancelled the event.
+    expect(press({ key: 'z', code: 'KeyZ', ctrlKey: true, altKey: true })).toBe(true); // AltGr+Z
+    expect(press({ key: 'z', code: 'KeyZ', ctrlKey: true, isComposing: true })).toBe(true);
+    expect(press({ key: 'y', code: 'KeyY', metaKey: true })).toBe(true); // Cmd+Y: History
+    expect(field()).toHaveValue('78');
+    expect(own).toHaveBeenCalledTimes(3);
+  });
+
+  it('NUM-UNDO: a caller that handles Ctrl+Z itself keeps it', () => {
+    render(<Amount initial="7" onKeyDown={(event) => event.preventDefault()} />);
+    fireEvent.change(field(), { target: { value: '78' } });
+    fireEvent.keyDown(field(), { key: 'z', code: 'KeyZ', ctrlKey: true });
+    expect(field()).toHaveValue('78');
+  });
+
+  it('NUM-UNDO: on a Mac Ctrl+Y is left to the text field (it pastes what Ctrl+K cut)', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      render(<Amount initial="7" />);
+      fireEvent.change(field(), { target: { value: '78' } });
+      fireEvent.keyDown(field(), { key: 'z', code: 'KeyZ', metaKey: true });
+      expect(field()).toHaveValue('7');
+      expect(fireEvent.keyDown(field(), { key: 'y', code: 'KeyY', ctrlKey: true })).toBe(true);
+      expect(field()).toHaveValue('7');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('NUM-UNDO: a browser that undoes on its own has its text read afresh', () => {
+    render(<Amount initial="1234" />);
+    const input = field();
+    input.setSelectionRange(5, 5);
+    // A browser whose menu undo cannot be cancelled: it says so, then puts back its own text.
+    fireEvent(input, new InputEvent('beforeinput', { inputType: 'historyUndo', bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+      input,
+      '1,234.5',
+    );
+    input.setSelectionRange(7, 7);
+    fireEvent(input, new InputEvent('input', { inputType: 'historyUndo', bubbles: true }));
+    expect(input).toHaveValue('1,234.5');
+    expect(plain()).toBe('1234.5');
   });
 
   it('NUM-UNDO: Ctrl+A and Ctrl+C are left to the browser', async () => {

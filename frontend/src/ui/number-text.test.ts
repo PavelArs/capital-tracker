@@ -169,4 +169,27 @@ describe('number-text: plain decimals for amount fields', () => {
     expect(history.undo({ value: '405', caret: 3 })).toEqual({ value: '40', caret: 2 });
     expect(history.undo({ value: '40', caret: 2 })).toBeNull();
   });
+
+  it('NUM-UNDO: the field tells the history each value it shows; one the history did not make forgets it', () => {
+    const history = new NumberHistory();
+    history.seen('');
+    history.record({ value: '', caret: 0 }, { value: '12', caret: 2 }, 'type');
+    history.seen('12');
+    expect(history.undo({ value: '12', caret: 2 })).toEqual({ value: '', caret: 0 });
+    history.seen('');
+    expect(history.redo({ value: '', caret: 0 })).toEqual({ value: '12', caret: 2 });
+    // The form sets 40, then 12 again: the typing before it is gone all the same.
+    history.seen('40');
+    history.seen('12');
+    expect(history.undo({ value: '12', caret: 2 })).toBeNull();
+  });
+
+  it('NUM-UNDO: typing over a selection starts a step that the typing after it joins', () => {
+    const history = new NumberHistory();
+    history.record({ value: '5', caret: 1 }, { value: '57', caret: 2 }, 'type');
+    history.record({ value: '57', caret: 0 }, { value: '8', caret: 1 }, 'type', true);
+    history.record({ value: '8', caret: 1 }, { value: '89', caret: 2 }, 'type');
+    expect(history.undo({ value: '89', caret: 2 })).toEqual({ value: '57', caret: 0 });
+    expect(history.undo({ value: '57', caret: 0 })).toEqual({ value: '5', caret: 1 });
+  });
 });

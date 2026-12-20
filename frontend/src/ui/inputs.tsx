@@ -61,6 +61,9 @@ export type NumberInputProps = Omit<
   size?: 'md' | 'sm';
 };
 
+// On a Mac, Ctrl+Y in a text field pastes what Ctrl+K cut; redo there is Cmd+Shift+Z.
+const onMac = () => /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+
 const setRef = <T,>(ref: Ref<T> | undefined, node: T | null) => {
   if (typeof ref === 'function') ref(node);
   else if (ref) ref.current = node;
@@ -141,7 +144,7 @@ export function NumberInput({
   ) => {
     if (edit.value !== plain) {
       const caret = plainCaret(shown, before?.start ?? shown.length);
-      history.record({ value: plain, caret }, edit, before?.start === before?.end ? kind : null);
+      history.record({ value: plain, caret }, edit, kind, before?.start !== before?.end);
     }
     show(field, edit);
   };
@@ -154,6 +157,8 @@ export function NumberInput({
   useLayoutEffect(() => {
     back.current = travel;
   });
+  // A value the form set is not undone into what was typed before it.
+  useLayoutEffect(() => history.seen(plain), [history, plain]);
   const key = (event: KeyboardEvent<HTMLInputElement>) => {
     onKeyDown?.(event);
     const { ctrlKey, metaKey, shiftKey, altKey } = event;
@@ -165,10 +170,13 @@ export function NumberInput({
     ) {
       return;
     }
-    // The physical key, so that Ctrl+Я on a Russian layout is Ctrl+Z.
-    const letter = event.code || `Key${event.key.toUpperCase()}`;
+    // The letter typed (Z sits elsewhere on German and French keyboards); for a letter that is not
+    // Latin, the physical key, so that Ctrl+Я on a Russian layout is Ctrl+Z.
+    const letter = /^[a-z]$/i.test(event.key) ? `Key${event.key.toUpperCase()}` : event.code;
     const redo =
-      letter === 'KeyZ' ? shiftKey : letter === 'KeyY' && ctrlKey && !metaKey && !shiftKey;
+      letter === 'KeyZ'
+        ? shiftKey
+        : letter === 'KeyY' && ctrlKey && !metaKey && !shiftKey && !onMac();
     if (letter !== 'KeyZ' && !redo) return;
     event.preventDefault();
     travel(event.currentTarget, redo);

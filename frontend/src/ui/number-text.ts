@@ -177,11 +177,15 @@ export class NumberHistory {
   // The value the last edit, undo or redo left; null before the first.
   private at: string | null = null;
 
-  /** An edit from `before` to `after`; `kind` is null for anything but typing or deleting at the caret. */
-  record(before: NumberStep, after: NumberStep, kind: 'type' | 'delete' | null) {
+  /**
+   * An edit from `before` to `after`. `kind` is null for anything but typing or deleting; `fresh`
+   * when it replaced a selection, so it starts a step that the typing after it joins.
+   */
+  record(before: NumberStep, after: NumberStep, kind: 'type' | 'delete' | null, fresh = false) {
     if (before.value !== this.at) this.forget();
     const run = this.run;
     const joins =
+      !fresh &&
       kind !== null &&
       run?.kind === kind &&
       run.after.value === before.value &&
@@ -190,6 +194,13 @@ export class NumberHistory {
     this.future.length = 0;
     this.run = kind === null ? null : { kind, after };
     this.at = after.value;
+  }
+
+  /** The field now holds `value`: when no edit, undo or redo of the history put it there, the form did. */
+  seen(value: string) {
+    if (value === this.at) return;
+    this.forget();
+    this.at = value;
   }
 
   /** The step to go back to from `now`, or null when there is none. */
