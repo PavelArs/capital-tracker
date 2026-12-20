@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AddDepositDialog, CheckDialog, MovementDialog, RateDialog } from './DepositDialogs';
+import { AddDepositDialog, MovementDialog, RateDialog } from './DepositDialogs';
 
 beforeEach(() => {
   // The figures of the deposit being entered are not what these tests are about.
@@ -69,12 +69,6 @@ const dialogs: [string, string, string, (on: ReturnType<typeof callbacks>) => Re
     'What happened',
     (on) => <MovementDialog id={id} currency="RUB" {...on} />,
   ],
-  [
-    'Check against the bank',
-    'Save check',
-    'Date',
-    (on) => <CheckDialog id={id} currency="RUB" capitalized={false} {...on} />,
-  ],
   ['Change the rate', 'Change rate', 'From', (on) => <RateDialog id={id} {...on} />],
 ];
 
@@ -99,7 +93,6 @@ describe('DEP-TERMS: the frame every deposit dialog shares', () => {
       const sent = [
         vi.spyOn(depositsApi, 'create'),
         vi.spyOn(depositsApi, 'addMovement'),
-        vi.spyOn(depositsApi, 'addCheck'),
         vi.spyOn(depositsApi, 'addRate'),
       ];
       render(dialog(on));

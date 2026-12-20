@@ -97,7 +97,6 @@ export function termText(deposit: Deposit): string {
   return [interestTermsText(deposit), endText(deposit)].filter(Boolean).join(' · ');
 }
 
-const STALE_CHECK_DAYS = 30;
 const ENDING_SOON_DAYS = 7;
 
 /** "Ends in 3 days" on an active term that ends within a week, "Ends today" on its last day; else null. */
@@ -117,16 +116,7 @@ export function attention(deposit: Deposit, asOf: string): string | null {
       : null;
   if (deposit.status === 'matured')
     return 'The term has ended. Move the money to a new deposit, or close this one.';
-  if (deposit.endDate) {
-    const left = daysBetween(asOf, deposit.endDate);
-    if (left <= ENDING_SOON_DAYS)
-      return left <= 0 ? 'Ends today' : `Ends in ${left} ${left === 1 ? 'day' : 'days'}`;
-  }
-  const checked = deposit.lastCheck?.checkedOn ?? null;
-  if (checked === null) return 'Not checked against the bank yet';
-  const age = daysBetween(checked, asOf);
-  if (age > STALE_CHECK_DAYS) return `Not checked against the bank for ${age} days`;
-  return null;
+  return endsSoonText(deposit, asOf);
 }
 
 /**

@@ -640,62 +640,6 @@ export function MovementDialog({
   );
 }
 
-/** DEP-CHECK: the balance the bank's app shows, kept to compare with the computed one. */
-export function CheckDialog({
-  id,
-  currency,
-  capitalized,
-  onClose,
-  onSaved,
-}: {
-  id: string;
-  currency: DepositCurrency;
-  capitalized: boolean;
-  onClose: () => void;
-  /** With the day of the check, so the page can say what it found. */
-  onSaved: (deposit: DepositDetail, checkedOn: string) => void;
-}) {
-  const [date, setDate] = useState(today());
-  const [balance, setBalance] = useState('');
-  const attempt = useAttempt();
-  return (
-    <FormDialog
-      title="Check against the bank"
-      note={`Open the deposit in the bank's app and enter the balance it shows. ${
-        capitalized
-          ? 'The app compares it with what the bank has added, without the interest earned since the last interest date.'
-          : 'The app compares it with the deposit and all the interest earned so far.'
-      }`}
-      submit="Save check"
-      problems={() => ({
-        date: dateProblem(date),
-        balance: amountProblem(balance, 'the balance the bank shows', true),
-      })}
-      failure={failure}
-      onClose={onClose}
-      onSubmit={async () => {
-        const entries = { checkedOn: date, bankBalance: balance.trim() };
-        onSaved(
-          await depositsApi.addCheck(id, { requestId: attempt(entries), ...entries }),
-          entries.checkedOn,
-        );
-      }}
-    >
-      <div className="ui-field-row">
-        <DateField label="Date" name="date" value={date} onChange={setDate} />
-        <Text
-          label={`Balance in the bank, ${currency}`}
-          name="balance"
-          value={balance}
-          onChange={setBalance}
-          numeric
-          placeholder="0.00"
-        />
-      </div>
-    </FormDialog>
-  );
-}
-
 /**
  * DEP-CLOSE: everything left in a term deposit is taken out on a day, in one request, so it is
  * kept as closed history and counts nothing. A deposit whose term ended closes on its end date
@@ -815,8 +759,8 @@ export function DeleteDepositDialog({
         onDeleted();
       }}
     >
-      {name} and the movements, rates and checks entered for it are removed; this cannot be undone.
-      Other assets and operations are not affected.
+      {name} and everything entered for it are removed; this cannot be undone. Other assets and
+      operations are not affected.
     </ConfirmDialog>
   );
 }

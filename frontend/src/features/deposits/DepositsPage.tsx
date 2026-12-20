@@ -55,7 +55,6 @@ function DepositTile({
   const showReal = view === 'real' && deposit.real !== undefined;
   const real = realOf(deposit, basis);
   const rate = showReal ? realRateText(real) : null;
-  const differs = deposit.lastCheck?.difference ?? null;
   // Missing is not zero: an account whose interest is not counted says so on its row.
   const notes = [
     rate && (
@@ -72,12 +71,6 @@ function DepositTile({
     deposit.status === 'closed' && deposit.closedOn
       ? `closed ${dateText(deposit.closedOn)}`
       : endText(deposit),
-    // The last bank check found a difference: the one thing a reconciled row does not say. A
-    // closed deposit holds nothing left to reconcile.
-    deposit.status !== 'closed' &&
-      differs !== null &&
-      Number(differs) !== 0 &&
-      `Differs from the bank by ${money(differs, deposit.currency)}`,
     deposit.interestMissing &&
       (deposit.ratePercent === null ? 'Interest not counted' : 'Earlier interest not counted'),
   ].filter(Boolean);
@@ -298,7 +291,8 @@ export default function DepositsPage() {
       <div className="deposit-intro">
         <p>
           Deposits and accounts are entered once with their terms. The app counts the interest and
-          what each one is worth; you record top-ups, withdrawals and a balance check now and then.
+          what each one is worth; you record top-ups, withdrawals, interest paid out and any change
+          of rate.
         </p>
         <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>
           Add deposit or account

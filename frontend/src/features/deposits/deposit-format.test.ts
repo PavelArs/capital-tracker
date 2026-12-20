@@ -93,11 +93,9 @@ describe('attention', () => {
     expect(attention(deposit({ status: 'matured' }), '2026-12-02')).toMatch(/term has ended/);
   });
 
-  it('asks for a check that was never made or is old', () => {
-    expect(attention(deposit({ lastCheck: null }), '2026-10-11')).toBe(
-      'Not checked against the bank yet',
-    );
-    expect(attention(deposit(), '2026-11-15')).toBe('Not checked against the bank for 45 days');
+  it('DEP-NO-CHECKS asks for no bank check, never made or old', () => {
+    expect(attention(deposit({ lastCheck: null }), '2026-10-11')).toBeNull();
+    expect(attention(deposit(), '2026-11-15')).toBeNull();
   });
 });
 
