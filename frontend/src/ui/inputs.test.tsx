@@ -371,6 +371,27 @@ describe('NumberInput: amounts as the owner types them', () => {
     expect(field()).toHaveValue('7');
   });
 
+  it('NUM-UNDO: a caret that moved away and back still ends the typing run', async () => {
+    const user = userEvent.setup();
+    render(<Amount />);
+    await user.type(field(), '12');
+    await user.keyboard('{Home}{End}3');
+    expect(field()).toHaveValue('123');
+    await user.keyboard('{Control>}z{/Control}');
+    expect(field()).toHaveValue('12');
+  });
+
+  it('NUM-UNDO: a click that puts the caret where it was ends the typing run too', async () => {
+    const user = userEvent.setup();
+    render(<Amount />);
+    await user.type(field(), '12');
+    await user.click(field());
+    await user.keyboard('4');
+    expect(field()).toHaveValue('124');
+    await user.keyboard('{Control>}z{/Control}');
+    expect(field()).toHaveValue('12');
+  });
+
   it('NUM-UNDO: a paste, or typing after the caret moved, is a step of its own', async () => {
     const user = userEvent.setup();
     render(<Amount />);

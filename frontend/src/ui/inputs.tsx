@@ -64,6 +64,18 @@ export type NumberInputProps = Omit<
 // On a Mac, Ctrl+Y in a text field pastes what Ctrl+K cut; redo there is Cmd+Shift+Z.
 const onMac = () => /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 
+// Keys that move the caret (with Shift, select): typing after one starts a new undo step.
+const CARET_KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+
 const setRef = <T,>(ref: Ref<T> | undefined, node: T | null) => {
   if (typeof ref === 'function') ref(node);
   else if (ref) ref.current = node;
@@ -89,6 +101,7 @@ export function NumberInput({
   autoComplete = 'off',
   inputMode = 'decimal',
   onKeyDown,
+  onPointerDown,
   ...rest
 }: NumberInputProps) {
   const [own, setOwn] = useState(defaultValue);
@@ -175,6 +188,7 @@ export function NumberInput({
   useLayoutEffect(() => history.seen(plain), [history, plain]);
   const key = (event: KeyboardEvent<HTMLInputElement>) => {
     onKeyDown?.(event);
+    if (CARET_KEYS.has(event.key)) history.cut();
     const { ctrlKey, metaKey, shiftKey, altKey } = event;
     if (
       event.defaultPrevented ||
@@ -255,6 +269,11 @@ export function NumberInput({
       value={draft ?? shown}
       onChange={change}
       onKeyDown={key}
+      onPointerDown={(event) => {
+        onPointerDown?.(event);
+        // A click or a tap may put the caret anywhere: the typing after it is a new step.
+        history.cut();
+      }}
       onCompositionStart={startComposing}
       onCompositionEnd={endComposing}
     />

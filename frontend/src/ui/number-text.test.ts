@@ -184,6 +184,15 @@ describe('number-text: plain decimals for amount fields', () => {
     expect(history.undo({ value: '12', caret: 2 })).toBeNull();
   });
 
+  it('NUM-UNDO: a caret move ends the run, even when the caret comes back to where it was', () => {
+    const history = new NumberHistory();
+    history.record({ value: '', caret: 0 }, { value: '12', caret: 2 }, 'type');
+    history.cut();
+    history.record({ value: '12', caret: 2 }, { value: '123', caret: 3 }, 'type');
+    expect(history.undo({ value: '123', caret: 3 })).toEqual({ value: '12', caret: 2 });
+    expect(history.undo({ value: '12', caret: 2 })).toEqual({ value: '', caret: 0 });
+  });
+
   it('NUM-UNDO: typing over a selection starts a step that the typing after it joins', () => {
     const history = new NumberHistory();
     history.record({ value: '5', caret: 1 }, { value: '57', caret: 2 }, 'type');
