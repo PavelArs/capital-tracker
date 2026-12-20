@@ -167,8 +167,9 @@ export type NumberStep = NumberEdit;
 /**
  * An amount field's own undo history (the field rewrites its text, so the browser keeps none). A
  * run of typing, or of deleting, at the caret is one step, as in the browser's own fields; a
- * paste, a replaced selection or a moved caret starts a new one. A value the form set in between
- * (not an edit the history saw) starts the history afresh, as a script's write does in a browser.
+ * paste, a replaced selection or a moved caret (`cut`) starts a new one. A value the form set in
+ * between (not an edit the history saw) starts the history afresh, as a script's write does in a
+ * browser.
  */
 export class NumberHistory {
   private readonly past: NumberStep[] = [];
@@ -221,6 +222,11 @@ export class NumberHistory {
     this.run = null;
     this.at = step.value;
     return step;
+  }
+
+  /** The caret moved: the next keystroke starts a step of its own, even where the run ended. */
+  cut() {
+    this.run = null;
   }
 
   private forget() {
