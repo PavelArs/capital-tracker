@@ -415,20 +415,36 @@ describe('NumberInput: amounts as the owner types them', () => {
     }
   });
 
-  it('NUM-UNDO: a browser that undoes on its own has its text read afresh', () => {
-    render(<Amount initial="1234" />);
+  it('NUM-UNDO: a browser that undoes by itself still goes through the field history', async () => {
+    const user = userEvent.setup();
+    render(<Amount />);
+    await user.type(field(), '2500');
+    await user.keyboard('{Backspace}');
+    expect(field()).toHaveValue('250');
     const input = field();
-    input.setSelectionRange(5, 5);
-    // A browser whose menu undo cannot be cancelled: it says so, then puts back its own text.
+    const setText = (text: string) =>
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, text);
+    // A menu undo the browser would not let be cancelled: it says so, then puts back a text of its
+    // own history, which no longer matches the field's.
     fireEvent(input, new InputEvent('beforeinput', { inputType: 'historyUndo', bubbles: true }));
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
-      input,
-      '1,234.5',
-    );
-    input.setSelectionRange(7, 7);
+    setText('25');
     fireEvent(input, new InputEvent('input', { inputType: 'historyUndo', bubbles: true }));
-    expect(input).toHaveValue('1,234.5');
-    expect(plain()).toBe('1234.5');
+    expect(input).toHaveValue('2,500');
+    expect(plain()).toBe('2500');
+    // Chromium's execCommand sends no beforeinput at all.
+    setText('2');
+    fireEvent(input, new InputEvent('input', { inputType: 'historyRedo', bubbles: true }));
+    expect(input).toHaveValue('250');
+    expect(plain()).toBe('250');
+    // Nothing more to bring back: the field keeps its text, not the browser's.
+    setText('9');
+    fireEvent(input, new InputEvent('input', { inputType: 'historyRedo', bubbles: true }));
+    expect(input).toHaveValue('250');
+    expect(plain()).toBe('250');
+    // The browser's own undo left the very text the field shows: the field's undo still runs.
+    fireEvent(input, new InputEvent('input', { inputType: 'historyUndo', bubbles: true }));
+    expect(input).toHaveValue('2,500');
+    expect(plain()).toBe('2500');
   });
 
   it('NUM-UNDO: Ctrl+A and Ctrl+C are left to the browser', async () => {

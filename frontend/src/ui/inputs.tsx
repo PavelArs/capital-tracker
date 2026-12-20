@@ -100,13 +100,13 @@ export function NumberInput({
   const selection = useRef<SelectionRange | null>(null);
   const composing = useRef<(SelectionRange & { shown: string }) | null>(null);
   const [history] = useState(() => new NumberHistory());
-  // Undo or redo for the listener below, which outlives a render.
-  const back = useRef<(field: HTMLInputElement, redo: boolean) => void>(() => {});
+  // Undo or redo for the listeners below, which outlive a render.
+  const back = useRef<(field: HTMLInputElement, redo: boolean, undone?: boolean) => void>(() => {});
   const attach = useCallback(
     (node: HTMLInputElement) => {
       setRef(ref, node);
       const remember = (event: InputEvent) => {
-        // Undo from the Edit or context menu; a browser that does its own is read as a whole text.
+        // Undo from the Edit or context menu, where the browser lets it be cancelled.
         if (event.inputType.startsWith('history') && event.cancelable) {
           event.preventDefault();
           back.current(node, event.inputType === 'historyRedo');
@@ -114,9 +114,19 @@ export function NumberInput({
         }
         selection.current = { start: node.selectionStart ?? 0, end: node.selectionEnd ?? 0 };
       };
+      // A browser that undid by itself (Chromium's execCommand sends no beforeinput). Heard here,
+      // not in onChange, which React skips when the browser's text matches the field's.
+      const undone = (event: Event) => {
+        const { inputType } = event as InputEvent;
+        if (inputType === 'historyUndo' || inputType === 'historyRedo') {
+          back.current(node, inputType === 'historyRedo', true);
+        }
+      };
       node.addEventListener('beforeinput', remember);
+      node.addEventListener('input', undone);
       return () => {
         node.removeEventListener('beforeinput', remember);
+        node.removeEventListener('input', undone);
         setRef(ref, null);
       };
     },
@@ -148,11 +158,15 @@ export function NumberInput({
     }
     show(field, edit);
   };
-  const travel = (field: HTMLInputElement, redo: boolean) => {
-    const now = { value: plain, caret: plainCaret(shown, field.selectionStart ?? shown.length) };
+  // `undone`: the browser already put back a text of its own history, which no longer matches the
+  // field's; the field's history decides instead, and with nothing to go back to the text stays.
+  const travel = (field: HTMLInputElement, redo: boolean, undone = false) => {
+    const at = undone ? selection.current?.start : field.selectionStart;
+    const now = { value: plain, caret: plainCaret(shown, at ?? shown.length) };
     const step = redo ? history.redo(now) : history.undo(now);
     selection.current = null;
     if (step) show(field, step);
+    else if (undone) show(field, now);
   };
   useLayoutEffect(() => {
     back.current = travel;
@@ -188,13 +202,15 @@ export function NumberInput({
       setDraft(field.value);
       return;
     }
+    // Heard by the listener in `attach`.
+    if (inputType?.startsWith('history')) return;
     const before = selection.current;
     selection.current = null;
     const edit = editNumber(shown, field.value, field.selectionEnd ?? field.value.length, {
       signed,
       selection: before ?? undefined,
-      // No input type: a script or an autofill set the whole text; so did a browser's own undo.
-      whole: !inputType || inputType === 'insertReplacementText' || inputType.startsWith('history'),
+      // No input type: a script or an autofill set the whole text.
+      whole: !inputType || inputType === 'insertReplacementText',
       forward: inputType?.endsWith('Forward') ?? false,
     });
     const kind =
