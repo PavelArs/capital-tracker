@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { caretAt, editNumber, groupThousands, readPasted } from './number-text';
+import {
+  caretAt,
+  editNumber,
+  groupThousands,
+  NumberHistory,
+  plainCaret,
+  readPasted,
+} from './number-text';
 
 describe('number-text: plain decimals for amount fields', () => {
   it('NUM-GROUP: groups the whole part only, and leaves other text as it is', () => {
@@ -115,5 +122,51 @@ describe('number-text: plain decimals for amount fields', () => {
       value: '1234',
       caret: 1,
     });
+  });
+
+  it('NUM-UNDO: counts the caret in the plain value, past the thousands commas', () => {
+    expect(plainCaret('1,234.5', 0)).toBe(0);
+    expect(plainCaret('1,234.5', 2)).toBe(1);
+    expect(plainCaret('1,234.5', 7)).toBe(6);
+  });
+
+  it('NUM-UNDO: a run of typing at the caret is one step, a run of deleting another', () => {
+    const history = new NumberHistory();
+    history.record({ value: '', caret: 0 }, { value: '1', caret: 1 }, 'type');
+    history.record({ value: '1', caret: 1 }, { value: '15', caret: 2 }, 'type');
+    history.record({ value: '15', caret: 2 }, { value: '1', caret: 1 }, 'delete');
+    expect(history.undo({ value: '1', caret: 1 })).toEqual({ value: '15', caret: 2 });
+    expect(history.undo({ value: '15', caret: 2 })).toEqual({ value: '', caret: 0 });
+    expect(history.undo({ value: '', caret: 0 })).toBeNull();
+    expect(history.redo({ value: '', caret: 0 })).toEqual({ value: '15', caret: 2 });
+    expect(history.redo({ value: '15', caret: 2 })).toEqual({ value: '1', caret: 1 });
+    expect(history.redo({ value: '1', caret: 1 })).toBeNull();
+  });
+
+  it('NUM-UNDO: a moved caret, a paste or an undo in between starts a new step', () => {
+    const history = new NumberHistory();
+    history.record({ value: '', caret: 0 }, { value: '12', caret: 2 }, 'type');
+    // The caret went to the front before the next digit.
+    history.record({ value: '12', caret: 0 }, { value: '912', caret: 1 }, 'type');
+    history.record({ value: '912', caret: 1 }, { value: '500', caret: 3 }, null);
+    history.record({ value: '500', caret: 3 }, { value: '5007', caret: 4 }, 'type');
+    expect(history.undo({ value: '5007', caret: 4 })).toEqual({ value: '500', caret: 3 });
+    expect(history.undo({ value: '500', caret: 3 })).toEqual({ value: '912', caret: 1 });
+    expect(history.undo({ value: '912', caret: 1 })).toEqual({ value: '12', caret: 0 });
+    // Typing after an undo is a new run, and it drops what could have been brought back.
+    history.record({ value: '12', caret: 2 }, { value: '123', caret: 3 }, 'type');
+    expect(history.redo({ value: '123', caret: 3 })).toBeNull();
+    expect(history.undo({ value: '123', caret: 3 })).toEqual({ value: '12', caret: 2 });
+    expect(history.undo({ value: '12', caret: 2 })).toEqual({ value: '', caret: 0 });
+  });
+
+  it('NUM-UNDO: a value the form set in between starts the history afresh', () => {
+    const history = new NumberHistory();
+    history.record({ value: '', caret: 0 }, { value: '12', caret: 2 }, 'type');
+    // The form put 40 in the field; the owner's 12 is not one undo away.
+    expect(history.undo({ value: '40', caret: 2 })).toBeNull();
+    history.record({ value: '40', caret: 2 }, { value: '405', caret: 3 }, 'type');
+    expect(history.undo({ value: '405', caret: 3 })).toEqual({ value: '40', caret: 2 });
+    expect(history.undo({ value: '40', caret: 2 })).toBeNull();
   });
 });

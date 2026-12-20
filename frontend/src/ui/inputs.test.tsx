@@ -67,6 +67,9 @@ function Amount({ initial = '', signed = false }: { initial?: string; signed?: b
         }}
       />
       <output aria-label="Plain value">{value}</output>
+      <button type="button" onClick={() => setValue('40')}>
+        Use 40
+      </button>
     </>
   );
 }
@@ -232,6 +235,93 @@ describe('NumberInput: amounts as the owner types them', () => {
     );
     expect(screen.getByRole('textbox', { name: 'Dust' })).toHaveAttribute('placeholder', 'Off');
     expect(screen.getByRole('textbox', { name: 'Dust' })).toHaveAttribute('autocomplete', 'off');
+  });
+
+  it('NUM-UNDO: Ctrl+Z takes back the last typing, Ctrl+Shift+Z and Ctrl+Y bring it back', async () => {
+    const user = userEvent.setup();
+    render(<Amount />);
+    await user.type(field(), '1500');
+    await user.keyboard('{Backspace}{Backspace}');
+    expect(field()).toHaveValue('15');
+    // The run of deletions comes back as one step, then the run of typing goes as one.
+    await user.keyboard('{Control>}z{/Control}');
+    expect(field()).toHaveValue('1,500');
+    expect(plain()).toBe('1500');
+    expect(field().selectionStart).toBe(5);
+    await user.keyboard('{Control>}z{/Control}');
+    expect(field()).toHaveValue('');
+    expect(plain()).toBe('');
+    await user.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
+    expect(field()).toHaveValue('1,500');
+    await user.keyboard('{Control>}y{/Control}');
+    expect(field()).toHaveValue('15');
+    expect(plain()).toBe('15');
+    // Nothing more to bring back.
+    await user.keyboard('{Control>}y{/Control}');
+    expect(field()).toHaveValue('15');
+  });
+
+  it('NUM-UNDO: Cmd+Z on a Mac, also with a Russian layout on, undoes a paste', async () => {
+    const user = userEvent.setup();
+    render(<Amount initial="7" />);
+    await user.tripleClick(field());
+    await user.paste('1 234,56');
+    expect(field()).toHaveValue('1,234.56');
+    await user.keyboard('{Meta>}z{/Meta}');
+    expect(field()).toHaveValue('7');
+    expect(plain()).toBe('7');
+    // Cmd+Shift+Z with the Russian layout: the key is "Я", the physical key is still Z.
+    fireEvent.keyDown(field(), { key: 'Я', code: 'KeyZ', metaKey: true, shiftKey: true });
+    expect(field()).toHaveValue('1,234.56');
+    expect(plain()).toBe('1234.56');
+  });
+
+  it('NUM-UNDO: a new edit after an undo drops what could be brought back', async () => {
+    const user = userEvent.setup();
+    render(<Amount />);
+    await user.type(field(), '12');
+    await user.keyboard('{Control>}z{/Control}');
+    await user.type(field(), '9');
+    await user.keyboard('{Control>}y{/Control}');
+    expect(field()).toHaveValue('9');
+    expect(values.at(-1)).toBe('9');
+  });
+
+  it('NUM-UNDO: Undo and Redo from the Edit menu work like the keys', async () => {
+    const user = userEvent.setup();
+    render(<Amount />);
+    await user.type(field(), '2500');
+    const menu = (inputType: string) =>
+      new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true });
+    const undo = menu('historyUndo');
+    fireEvent(field(), undo);
+    expect(undo.defaultPrevented).toBe(true);
+    expect(field()).toHaveValue('');
+    fireEvent(field(), menu('historyRedo'));
+    expect(field()).toHaveValue('2,500');
+    expect(plain()).toBe('2500');
+  });
+
+  it('NUM-UNDO: a value the form sets is not undone into what was typed before it', async () => {
+    const user = userEvent.setup();
+    render(<Amount />);
+    await user.type(field(), '12');
+    await user.click(screen.getByRole('button', { name: 'Use 40' }));
+    expect(field()).toHaveValue('40');
+    await user.click(field());
+    await user.keyboard('{Control>}z{/Control}');
+    expect(field()).toHaveValue('40');
+    expect(plain()).toBe('40');
+  });
+
+  it('NUM-UNDO: Ctrl+A and Ctrl+C are left to the browser', async () => {
+    render(<Amount initial="7" />);
+    const copy = fireEvent.keyDown(field(), { key: 'c', code: 'KeyC', ctrlKey: true });
+    const all = fireEvent.keyDown(field(), { key: 'a', code: 'KeyA', ctrlKey: true });
+    // fireEvent returns false when a listener cancelled the event.
+    expect(copy).toBe(true);
+    expect(all).toBe(true);
+    expect(field()).toHaveValue('7');
   });
 
   it('NUM-ONLY-NUMBER: letters and a minus are not typed into an amount', async () => {
