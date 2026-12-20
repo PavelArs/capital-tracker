@@ -221,3 +221,10 @@
 .deposit-rows .ui-row > .ui-row__main {
   flex: 1;
 }
+
+/* DEP-CLOSE: what comes next for a deposit whose term ended, at the end of its notice. */
+.deposit-next {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}

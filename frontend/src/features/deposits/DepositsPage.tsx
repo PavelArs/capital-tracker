@@ -69,9 +69,13 @@ function DepositTile({
       deposit.ratePercent !== null &&
       rate === null &&
       'Real rate —, no inflation figures yet',
-    endText(deposit),
-    // The last bank check found a difference: the one thing a reconciled row does not say.
-    differs !== null &&
+    deposit.status === 'closed' && deposit.closedOn
+      ? `closed ${dateText(deposit.closedOn)}`
+      : endText(deposit),
+    // The last bank check found a difference: the one thing a reconciled row does not say. A
+    // closed deposit holds nothing left to reconcile.
+    deposit.status !== 'closed' &&
+      differs !== null &&
       Number(differs) !== 0 &&
       `Differs from the bank by ${money(differs, deposit.currency)}`,
     deposit.interestMissing &&
@@ -129,6 +133,39 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '
 /** The deposits that count in a total: a closed one only while interest it earned is unpaid. */
 const counted = (deposit: Deposit) => deposit.status !== 'closed' || /[1-9]/.test(deposit.balance);
 
+/**
+ * DEP-CLOSE: the deposits closed and settled, kept as history below the banks, folded away: they
+ * hold nothing and count nowhere.
+ */
+function ClosedDeposits({
+  deposits,
+  asOf,
+  shown,
+}: {
+  deposits: readonly Deposit[];
+  asOf: string;
+  shown: AccountingCurrency;
+}) {
+  if (deposits.length === 0) return null;
+  return (
+    <details className="ui-more deposit-closed" aria-label="Closed deposits">
+      <summary>
+        <Icon name="chevron" />
+        Closed · {deposits.length}
+      </summary>
+      <div>
+        <Card variant="flush" className="deposit-bank">
+          <ul className="deposit-list">
+            {deposits.map((deposit) => (
+              <DepositTile key={deposit.id} deposit={deposit} asOf={asOf} shown={shown} />
+            ))}
+          </ul>
+        </Card>
+      </div>
+    </details>
+  );
+}
+
 /** The banks in the order their first deposit is listed, each with its deposits. */
 function byBank(deposits: readonly Deposit[]): [string, Deposit[]][] {
   const banks = new Map<string, Deposit[]>();
@@ -150,12 +187,11 @@ function Bank({
   shown: AccountingCurrency;
 }) {
   const id = useId();
-  const values = deposits.filter(counted).map((deposit) => deposit.values[shown]);
+  const values = deposits.map((deposit) => deposit.values[shown]);
   const known = values.filter((value): value is string => value !== null);
   // Missing is not zero: the total of the rest is shown and said to be incomplete.
   const missing = values.length - known.length;
-  // A bank whose deposits are all closed and paid out holds nothing: zero, not unknown.
-  const total = values.length === 0 ? '0' : known.length > 0 ? sumDecimals(known) : null;
+  const total = known.length > 0 ? sumDecimals(known) : null;
   return (
     <li>
       <Card variant="flush" className="deposit-bank" labelledBy={`${id}-bank`}>
@@ -295,15 +331,21 @@ export default function DepositsPage() {
             portfolio={portfolio}
           />
           <ul className="deposit-banks">
-            {byBank(list.items).map(([bank, deposits]) => (
+            {byBank(list.items.filter(counted)).map(([bank, deposits]) => (
               <Bank key={bank} bank={bank} deposits={deposits} asOf={list.asOf} shown={shown} />
             ))}
           </ul>
+          <ClosedDeposits
+            deposits={list.items.filter((deposit) => !counted(deposit))}
+            asOf={list.asOf}
+            shown={shown}
+          />
         </>
       )}
       {adding && (
         <AddDepositDialog
           banks={list?.items.map((deposit) => deposit.bank)}
+          sources={list?.items.filter((deposit) => deposit.status !== 'closed')}
           onClose={() => setAdding(false)}
           onSaved={(created) => {
             toast.show({ tone: 'success', title: 'Deposit added' });

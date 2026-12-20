@@ -274,12 +274,24 @@ function accrueDay(terms: DepositTerms, replay: Replay, date: string): void {
     (replay.principal * rate) / (100n * RATE_STEP * daysInYearOf(terms.dayBasis, date));
 }
 
-/** Once the replay has stopped, only payouts of posted interest up to `until` follow. */
-function payOutUntil(movements: readonly DepositMovement[], replay: Replay, until: string): void {
+/**
+ * Once the replay has stopped, the movements up to `until` that can still follow: payouts of
+ * posted interest and, while a deposit whose term ended still holds its money, withdrawals of
+ * it (DEP-CLOSE-AFTER-TERM). That money waits there and earns nothing; taking all of it out
+ * closes the deposit on that day.
+ */
+function afterReplay(
+  terms: DepositTerms,
+  movements: readonly DepositMovement[],
+  replay: Replay,
+  until: string,
+): void {
   for (; replay.next < movements.length && movements[replay.next].date <= until; replay.next += 1) {
     const movement = movements[replay.next];
-    if (movement.kind === 'interest-payout')
-      payOut(replay, canonicalDecimalToAtoms(movement.amount));
+    const amount = canonicalDecimalToAtoms(movement.amount);
+    if (movement.kind === 'interest-payout') payOut(replay, amount);
+    else if (movement.kind === 'withdrawal' && replay.closedOn === null)
+      withdraw(terms, replay, movement.date, amount);
   }
 }
 
@@ -306,8 +318,9 @@ export function projectDeposit(
     settleDay(terms, movements, posting, replay, date);
     if (replay.closedOn === null && date < horizon) accrueDay(terms, replay, date);
   }
-  // Interest posted at maturity or at closure can be paid out after the replay stopped.
-  payOutUntil(movements, replay, asOf);
+  // Interest posted at maturity or at closure can be paid out after the replay stopped, and the
+  // money of a deposit whose term ended can be taken out.
+  afterReplay(terms, movements, replay, asOf);
 
   const { principal, due } = replay;
   const earned = roundToCents(replay.accrued);
@@ -361,9 +374,10 @@ export function depositBalances(
     if (replay.closedOn === null && date < horizon) accrueDay(terms, replay, date);
   }
 
-  // The replay has stopped (closed, or at the end date): only payouts of posted interest follow.
+  // The replay has stopped (closed, or at the end date): only payouts of posted interest and
+  // withdrawals of the money waiting after the term follow.
   for (; index < wanted.length; index += 1) {
-    payOutUntil(movements, replay, wanted[index]);
+    afterReplay(terms, movements, replay, wanted[index]);
     balances.set(wanted[index], balance());
   }
   return balances;
@@ -424,11 +438,9 @@ export function firstImpossibleMovement(
 
 function outsideTerm(terms: DepositTerms, movement: DepositMovement): boolean {
   if (movement.date < terms.startDate) return true;
-  // Money can be taken out on the end date, but a top-up that day would earn nothing.
-  if (terms.endDate === null || movement.kind === 'interest-payout') return false;
-  return (
-    movement.date > terms.endDate || (movement.kind === 'topup' && movement.date >= terms.endDate)
-  );
+  // Money can be taken out on the end date or after it (DEP-CLOSE-AFTER-TERM), but a top-up then
+  // would earn nothing.
+  return terms.endDate !== null && movement.kind === 'topup' && movement.date >= terms.endDate;
 }
 
 function exceedsWhatIsHeld(
@@ -464,4 +476,35 @@ export function previewDeposit(terms: DepositTerms, amount: string) {
         : { date: terms.endDate as string, balance: end.balance, interest: end.interestPosted },
     firstPayout: nextPayout(terms, opening, terms.startDate),
   };
+}
+
+/**
+ * DEP-CLOSE: the movements that take money out of a deposit on `date`, after the movements
+ * recorded up to that day: the money in it first, then the interest posted and still due (with
+ * what closing early keeps under the deposit's rule). `amount` null takes everything, which
+ * closes a term deposit; nothing left gives none. An amount above what the deposit is known to
+ * hold that day gives null: an account whose interest is missing holds at least what the replay
+ * counts, and missing is not zero, so no more than that can be said to leave it (DEP-ACCOUNT).
+ */
+export function takeOut(
+  terms: DepositTerms,
+  movements: readonly DepositMovement[],
+  date: string,
+  amount: string | null,
+): DepositMovement[] | null {
+  const upTo = movements.filter((movement) => movement.date <= date);
+  const before = projectDeposit(terms, upTo, date);
+  const held = canonicalDecimalToAtoms(before.principal);
+  const wanted = amount === null ? null : canonicalDecimalToAtoms(amount);
+  // Math.min takes no bigint: the money gives what is asked, at most what it holds.
+  const fromMoney = wanted !== null && wanted < held ? wanted : held;
+  const legs: DepositMovement[] = [];
+  if (fromMoney > 0n) legs.push({ date, kind: 'withdrawal', amount: centsText(fromMoney) });
+  // Closing early can make interest due that was not before, so the rest is read after it.
+  const due = canonicalDecimalToAtoms(projectDeposit(terms, [...upTo, ...legs], date).due);
+  const fromInterest = wanted === null ? due : wanted - fromMoney;
+  if (fromInterest > due) return null;
+  if (fromInterest > 0n)
+    legs.push({ date, kind: 'interest-payout', amount: centsText(fromInterest) });
+  return legs;
 }
