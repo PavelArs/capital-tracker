@@ -156,3 +156,76 @@ export function editNumber(
   const kept = point ? typed.replaceAll('.', '') : typed;
   return tidy(head + kept + tail, head.length + kept.length, signed);
 }
+
+/** How many plain characters (not the thousands commas) come before `index` in the shown text. */
+export const plainCaret = (shown: string, index: number) =>
+  shown.slice(0, index).replaceAll(',', '').length;
+
+/** One state of an amount field, for undo: its plain value and where the caret was in it. */
+export type NumberStep = NumberEdit;
+
+/**
+ * An amount field's own undo history (the field rewrites its text, so the browser keeps none). A
+ * run of typing, or of deleting, at the caret is one step, as in the browser's own fields; a
+ * paste, a replaced selection or a moved caret starts a new one. A value the form set in between
+ * (not an edit the history saw) starts the history afresh, as a script's write does in a browser.
+ */
+export class NumberHistory {
+  private readonly past: NumberStep[] = [];
+  private readonly future: NumberStep[] = [];
+  private run: { kind: 'type' | 'delete'; after: NumberStep } | null = null;
+  // The value the last edit, undo or redo left; null before the first.
+  private at: string | null = null;
+
+  /**
+   * An edit from `before` to `after`. `kind` is null for anything but typing or deleting; `fresh`
+   * when it replaced a selection, so it starts a step that the typing after it joins.
+   */
+  record(before: NumberStep, after: NumberStep, kind: 'type' | 'delete' | null, fresh = false) {
+    if (before.value !== this.at) this.forget();
+    const run = this.run;
+    const joins =
+      !fresh &&
+      kind !== null &&
+      run?.kind === kind &&
+      run.after.value === before.value &&
+      run.after.caret === before.caret;
+    if (!joins) this.past.push(before);
+    this.future.length = 0;
+    this.run = kind === null ? null : { kind, after };
+    this.at = after.value;
+  }
+
+  /** The field now holds `value`: when no edit, undo or redo of the history put it there, the form did. */
+  seen(value: string) {
+    if (value === this.at) return;
+    this.forget();
+    this.at = value;
+  }
+
+  /** The step to go back to from `now`, or null when there is none. */
+  undo(now: NumberStep): NumberStep | null {
+    return this.move(this.past, this.future, now);
+  }
+
+  /** The step an undo left, or null when there is none. */
+  redo(now: NumberStep): NumberStep | null {
+    return this.move(this.future, this.past, now);
+  }
+
+  private move(from: NumberStep[], to: NumberStep[], now: NumberStep): NumberStep | null {
+    if (now.value !== this.at) this.forget();
+    const step = from.pop();
+    if (!step) return null;
+    to.push(now);
+    this.run = null;
+    this.at = step.value;
+    return step;
+  }
+
+  private forget() {
+    this.past.length = 0;
+    this.future.length = 0;
+    this.run = null;
+  }
+}

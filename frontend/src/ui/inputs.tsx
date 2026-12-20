@@ -2,9 +2,11 @@ import {
   type ChangeEvent,
   type ComponentPropsWithRef,
   type CompositionEvent,
+  type KeyboardEvent,
   type ReactNode,
   type Ref,
   useCallback,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -13,6 +15,8 @@ import {
   editNumber,
   groupThousands,
   type NumberEdit,
+  NumberHistory,
+  plainCaret,
   type SelectionRange,
 } from './number-text';
 import './form.css';
@@ -57,6 +61,9 @@ export type NumberInputProps = Omit<
   size?: 'md' | 'sm';
 };
 
+// On a Mac, Ctrl+Y in a text field pastes what Ctrl+K cut; redo there is Cmd+Shift+Z.
+const onMac = () => /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+
 const setRef = <T,>(ref: Ref<T> | undefined, node: T | null) => {
   if (typeof ref === 'function') ref(node);
   else if (ref) ref.current = node;
@@ -68,6 +75,7 @@ const setRef = <T,>(ref: Ref<T> | undefined, node: T | null) => {
  * as the owner types, keeping the caret beside the edit. Only digits, one point and, when
  * `signed`, a leading minus are taken; a pasted "1 234,56" reads as 1234.56, and pasted text that
  * is not one number leaves the field as it was. A plain decimal placeholder is grouped too.
+ * Ctrl+Z (Cmd+Z) undoes, Ctrl+Shift+Z (Cmd+Shift+Z) or Ctrl+Y redoes, on any keyboard layout.
  */
 export function NumberInput({
   ref,
@@ -80,6 +88,7 @@ export function NumberInput({
   placeholder,
   autoComplete = 'off',
   inputMode = 'decimal',
+  onKeyDown,
   ...rest
 }: NumberInputProps) {
   const [own, setOwn] = useState(defaultValue);
@@ -90,15 +99,34 @@ export function NumberInput({
   // The selection just before an edit: the browser tells it only before it edits.
   const selection = useRef<SelectionRange | null>(null);
   const composing = useRef<(SelectionRange & { shown: string }) | null>(null);
+  const [history] = useState(() => new NumberHistory());
+  // Undo or redo for the listeners below, which outlive a render.
+  const back = useRef<(field: HTMLInputElement, redo: boolean, undone?: boolean) => void>(() => {});
   const attach = useCallback(
     (node: HTMLInputElement) => {
       setRef(ref, node);
-      const remember = () => {
+      const remember = (event: InputEvent) => {
+        // Undo from the Edit or context menu, where the browser lets it be cancelled.
+        if (event.inputType.startsWith('history') && event.cancelable) {
+          event.preventDefault();
+          back.current(node, event.inputType === 'historyRedo');
+          return;
+        }
         selection.current = { start: node.selectionStart ?? 0, end: node.selectionEnd ?? 0 };
       };
+      // A browser that undid by itself (Chromium's execCommand sends no beforeinput). Heard here,
+      // not in onChange, which React skips when the browser's text matches the field's.
+      const undone = (event: Event) => {
+        const { inputType } = event as InputEvent;
+        if (inputType === 'historyUndo' || inputType === 'historyRedo') {
+          back.current(node, inputType === 'historyRedo', true);
+        }
+      };
       node.addEventListener('beforeinput', remember);
+      node.addEventListener('input', undone);
       return () => {
         node.removeEventListener('beforeinput', remember);
+        node.removeEventListener('input', undone);
         setRef(ref, null);
       };
     },
@@ -117,6 +145,62 @@ export function NumberInput({
     if (value === undefined) setOwn(edit.value);
     onValueChange?.(edit.value);
   };
+  // An edit the owner can take back: typing or deleting at a caret joins the run before it.
+  const commit = (
+    field: HTMLInputElement,
+    edit: NumberEdit,
+    before: SelectionRange | null,
+    kind: 'type' | 'delete' | null,
+  ) => {
+    if (edit.value !== plain) {
+      const caret = plainCaret(shown, before?.start ?? shown.length);
+      history.record({ value: plain, caret }, edit, kind, before?.start !== before?.end);
+    }
+    show(field, edit);
+  };
+  // `undone`: the browser already put back a text of its own history, which no longer matches the
+  // field's; the field's history decides instead, and with nothing to go back to the text stays.
+  const travel = (field: HTMLInputElement, redo: boolean, undone = false) => {
+    const at = undone ? selection.current?.start : field.selectionStart;
+    const now = { value: plain, caret: plainCaret(shown, at ?? shown.length) };
+    const step = redo ? history.redo(now) : history.undo(now);
+    selection.current = null;
+    if (step) show(field, step);
+    else if (undone) show(field, now);
+  };
+  useLayoutEffect(() => {
+    back.current = travel;
+  });
+  // A value the form set is not undone into what was typed before it.
+  useLayoutEffect(() => history.seen(plain), [history, plain]);
+  const key = (event: KeyboardEvent<HTMLInputElement>) => {
+    onKeyDown?.(event);
+    const { ctrlKey, metaKey, shiftKey, altKey } = event;
+    if (
+      event.defaultPrevented ||
+      !(ctrlKey || metaKey) ||
+      altKey ||
+      event.nativeEvent.isComposing
+    ) {
+      return;
+    }
+    // The letter typed (Z sits elsewhere on German and French keyboards). Only for a letter of
+    // another script, the physical key, so that Ctrl+Я on a Russian layout is Ctrl+Z; a mark or a
+    // Latin letter on that key (Dvorak's ;, BÉPO's à) is not.
+    const typed = event.key;
+    const letter = /^[a-z]$/i.test(typed)
+      ? `Key${typed.toUpperCase()}`
+      : /^\p{L}$/u.test(typed) && !/\p{Script=Latin}/u.test(typed)
+        ? event.code
+        : '';
+    const redo =
+      letter === 'KeyZ'
+        ? shiftKey
+        : letter === 'KeyY' && ctrlKey && !metaKey && !shiftKey && !onMac();
+    if (letter !== 'KeyZ' && !redo) return;
+    event.preventDefault();
+    travel(event.currentTarget, redo);
+  };
   const change = (event: ChangeEvent<HTMLInputElement>) => {
     const field = event.currentTarget;
     const { inputType, isComposing } = event.nativeEvent as InputEvent;
@@ -124,15 +208,20 @@ export function NumberInput({
       setDraft(field.value);
       return;
     }
+    // Heard by the listener in `attach`.
+    if (inputType?.startsWith('history')) return;
+    const before = selection.current;
+    selection.current = null;
     const edit = editNumber(shown, field.value, field.selectionEnd ?? field.value.length, {
       signed,
-      selection: selection.current ?? undefined,
+      selection: before ?? undefined,
       // No input type: a script or an autofill set the whole text.
       whole: !inputType || inputType === 'insertReplacementText',
       forward: inputType?.endsWith('Forward') ?? false,
     });
-    selection.current = null;
-    show(field, edit);
+    const kind =
+      inputType === 'insertText' ? 'type' : inputType?.startsWith('delete') ? 'delete' : null;
+    commit(field, edit, before, kind);
   };
   const startComposing = (event: CompositionEvent<HTMLInputElement>) => {
     const field = event.currentTarget;
@@ -145,12 +234,14 @@ export function NumberInput({
   const endComposing = (event: CompositionEvent<HTMLInputElement>) => {
     const before = composing.current;
     composing.current = null;
+    selection.current = null;
     setDraft(null);
     if (!before) return;
     const field = event.currentTarget;
     // The composed text replaced the selection it started from; the rest of the text is as it was.
     const caret = field.value.length - (before.shown.length - before.end);
-    show(field, editNumber(before.shown, field.value, caret, { signed, selection: before }));
+    const edit = editNumber(before.shown, field.value, caret, { signed, selection: before });
+    commit(field, edit, before, null);
   };
   return (
     <input
@@ -163,6 +254,7 @@ export function NumberInput({
       placeholder={placeholder === undefined ? undefined : groupThousands(placeholder)}
       value={draft ?? shown}
       onChange={change}
+      onKeyDown={key}
       onCompositionStart={startComposing}
       onCompositionEnd={endComposing}
     />
