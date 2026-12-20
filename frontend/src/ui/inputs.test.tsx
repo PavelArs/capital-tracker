@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef, type KeyboardEvent, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -390,6 +390,46 @@ describe('NumberInput: amounts as the owner types them', () => {
     expect(field()).toHaveValue('124');
     await user.keyboard('{Control>}z{/Control}');
     expect(field()).toHaveValue('12');
+  });
+
+  it('NUM-UNDO: focus coming back to the field (a form pointing at it) ends the typing run', async () => {
+    const user = userEvent.setup();
+    render(<Amount />);
+    await user.type(field(), '12');
+    act(() => {
+      field().blur();
+      field().focus();
+    });
+    await user.keyboard('3');
+    expect(field()).toHaveValue('123');
+    await user.keyboard('{Control>}z{/Control}');
+    expect(field()).toHaveValue('12');
+  });
+
+  it('NUM-UNDO: a caret key the caller keeps for itself leaves the run whole', async () => {
+    const user = userEvent.setup();
+    render(
+      <Amount
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowUp') event.preventDefault();
+        }}
+      />,
+    );
+    await user.type(field(), '12');
+    await user.keyboard('{ArrowUp}3');
+    expect(field()).toHaveValue('123');
+    await user.keyboard('{Control>}z{/Control}');
+    expect(field()).toHaveValue('');
+  });
+
+  it('NUM-UNDO: the caller still hears its own pointer and focus events', async () => {
+    const user = userEvent.setup();
+    const pointer = vi.fn();
+    const focus = vi.fn();
+    render(<NumberInput aria-label="Amount" onPointerDown={pointer} onFocus={focus} />);
+    await user.click(field());
+    expect(pointer).toHaveBeenCalledTimes(1);
+    expect(focus).toHaveBeenCalledTimes(1);
   });
 
   it('NUM-UNDO: a paste, or typing after the caret moved, is a step of its own', async () => {

@@ -102,6 +102,7 @@ export function NumberInput({
   inputMode = 'decimal',
   onKeyDown,
   onPointerDown,
+  onFocus,
   ...rest
 }: NumberInputProps) {
   const [own, setOwn] = useState(defaultValue);
@@ -188,7 +189,7 @@ export function NumberInput({
   useLayoutEffect(() => history.seen(plain), [history, plain]);
   const key = (event: KeyboardEvent<HTMLInputElement>) => {
     onKeyDown?.(event);
-    if (CARET_KEYS.has(event.key)) history.cut();
+    if (!event.defaultPrevented && CARET_KEYS.has(event.key)) history.cut();
     const { ctrlKey, metaKey, shiftKey, altKey } = event;
     if (
       event.defaultPrevented ||
@@ -272,6 +273,11 @@ export function NumberInput({
       onPointerDown={(event) => {
         onPointerDown?.(event);
         // A click or a tap may put the caret anywhere: the typing after it is a new step.
+        history.cut();
+      }}
+      onFocus={(event) => {
+        onFocus?.(event);
+        // So does focus coming back, from Tab or from a form pointing at the field.
         history.cut();
       }}
       onCompositionStart={startComposing}
