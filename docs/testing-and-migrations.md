@@ -162,6 +162,11 @@ private key is mounted only into the provider among running application services
 trusted short-lived seed/test tools also retain their whole-fixture-directory mounts.
 The external provider service cannot read the MFA key. A real Axios transport probe
 checks trusted/untrusted TLS, authority binding, controls and early disconnections.
+Backend containers set `NODE_USE_ENV_PROXY=1`, so Node rather than Axios opens the CONNECT
+tunnel, and provider clients' own agents take the same proxy settings: since Node 26.15.0,
+Axios' tunnel can fail a request with "socket hang up" when the fixture's TLS reply arrives
+before the socket is handed over (PROXY-BUSY-LOOP in the transport probe). Production has no
+proxy, so this changes nothing there.
 No application/authentication response is mocked. Test-only
 seed scripts, TLS material and the synthetic MFA key are mounted separately, excluded
 from release images. The harness creates a private 32-byte key under ignored

@@ -1,5 +1,5 @@
-import { Agent as HttpAgent } from 'node:http';
-import { Agent as HttpsAgent } from 'node:https';
+import { type AgentOptions, Agent as HttpAgent, globalAgent as httpGlobalAgent } from 'node:http';
+import { Agent as HttpsAgent, globalAgent as httpsGlobalAgent } from 'node:https';
 import type { AxiosRequestConfig } from 'axios';
 
 // What the chain provider clients share: strict guards for the JSON they read, the bounds of
@@ -42,9 +42,22 @@ export function boundedRequest(timeoutMs: number, maxBodyBytes: number): AxiosRe
 /** Agents that open a new connection for every request (TRON-SYNC). */
 export function newConnectionAgents() {
   return {
-    httpAgent: new HttpAgent({ keepAlive: false }),
-    httpsAgent: new HttpsAgent({ keepAlive: false }),
+    httpAgent: new HttpAgent({ keepAlive: false, ...nodeProxy(httpGlobalAgent) }),
+    httpsAgent: new HttpsAgent({ keepAlive: false, ...nodeProxy(httpsGlobalAgent) }),
   };
+}
+
+/**
+ * PROXY-BUSY-LOOP: the proxy settings Node gave its own agent (NODE_USE_ENV_PROXY), for an
+ * agent a client creates itself, so Node and not axios tunnels its requests too. Since Node
+ * 26.15.0 a request through axios' tunnel can fail with "socket hang up" when the provider's TLS
+ * reply arrives before the socket is handed over. Nothing without that setting: such an agent
+ * then behaves as before. Every agent a provider client creates must take these.
+ */
+export function nodeProxy(agent: HttpAgent): Pick<AgentOptions, 'proxyEnv'> {
+  // Node keeps every agent's options on it; the types declare them on https.Agent only.
+  const proxyEnv = (agent as { options?: AgentOptions }).options?.proxyEnv;
+  return proxyEnv ? { proxyEnv } : {};
 }
 
 export function errorCode(error: unknown): string {

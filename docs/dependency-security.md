@@ -1,5 +1,29 @@
 # Production dependency security record
 
+## Node 26.15.1 backend image and the acceptance proxy — 2026-12-20
+
+Dependabot's backend Node bump (#471, `node:26.14.0-alpine3.24` → `node:26.15.1-alpine3.24`,
+after the 26.15.0 security release) made the critical probe shards fail intermittently:
+a provider sync got `provider_error` in a different probe almost every run, starting with
+#471's own PR run [50600162055](https://github.com/PavelArs/capital-tracker/actions/runs/50600162055).
+The cause is a security fix in Node 26.15.0, CVE-2026-144283 "tls,http,http2: stop dispatching
+on destroyed sockets" ([0ddf7b0b15](https://github.com/nodejs/node/commit/0ddf7b0b15)), the
+26.15.0 commit that added the check to `lib/internal/http/client.js`. A request
+now fails with "socket hang up" when the socket handed to it already holds unread bytes. Axios'
+own CONNECT tunnel (https-proxy-agent 5) hands over a TLS socket whose handshake is already under
+way, so on a busy event loop the fixture's TLS reply can arrive first. In a diagnostic CI run the
+fixture logged `read ECONNRESET` and the client `socket hang up` at the same millisecond. The
+check also applies to new sockets, and Node's main branch still has it, so going back to
+26.14.0 would only drop the security release.
+
+Production calls providers directly, without a proxy, so it is not affected. Acceptance now sets
+`NODE_USE_ENV_PROXY=1`, so Node opens the tunnel, and the agents provider clients create take
+Node's proxy settings (`nodeProxy` in `backend/src/wallet-addresses/provider-client.ts`). The
+transport probe's PROXY-BUSY-LOOP blocks the event loop for 40 ms after each TLS connect: on Node
+26.15.1 it failed with `ECONNRESET socket hang up` before the change and passes after it, and it
+passes on 26.12.1 either way. A CONNECT the fixture refuses now fails as a proxy tunnel error
+(`ERR_PROXY_TUNNEL`) instead of reaching the client as an HTTP 501; no probe relies on that.
+
 ## Axios 1.22.0 patch-group update — 2026-12-20
 
 Dependabot's npm minor-and-patch group (#473) moved backend and frontend to exact
