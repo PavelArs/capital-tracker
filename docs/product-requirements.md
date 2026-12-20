@@ -78,6 +78,12 @@ Decisions taken without asking, open to correction:
   bell in every page header (`docs/application-shell.md`) shows the count and lists
   each problem with its one action, on every page rather than on the dashboard only.
   Wherever the scenarios below say "attention list", they mean the bell's panel.
+- **D10 Bank deposits have no balance checks in the interface** (owner, 2026-12-20). The
+  "Check balance" button, the "Checks against the bank" card, the "Last check" figure, the
+  "Not checked against the bank" reminder and the "Differs from the bank" note on Banks are
+  gone. Checks saved earlier stay in the database and the owner export until their deposit
+  is deleted, and History still lists those it recorded; the API still accepts and returns
+  them. Balances, interest and values never depended on them.
 
 ## 2. Principles
 

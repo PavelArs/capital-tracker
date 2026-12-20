@@ -782,51 +782,6 @@ describe('DEP-ACCOUNT: an account with no rate shows its interest as missing, no
     },
   );
 
-  it('does not compare a bank check with a balance that leaves the interest out', async () => {
-    const check = {
-      id: 'c1',
-      checkedOn: '2026-10-05',
-      bankBalance: '50123.00',
-      calculated: null,
-      difference: null,
-    };
-    vi.spyOn(depositsApi, 'get').mockResolvedValue(
-      detail(unrated, { periods: [], checks: [check], lastCheck: check }),
-    );
-    open(`/deposits/${unrated.id}?currency=RUB`);
-    await screen.findByRole('heading', { level: 2, name: 'Current C' });
-    const checks = await screen.findByRole('region', { name: 'Checks against the bank' });
-    expect(within(checks).getByText('Not compared')).toBeInTheDocument();
-    expect(checks).not.toHaveTextContent(/₽0\.00/);
-    expect(screen.queryByText('Matches')).toBeNull();
-  });
-
-  it('TOAST-CHECK does not say a saved check agrees with the app while the interest is missing', async () => {
-    const user = userEvent.setup();
-    vi.spyOn(depositsApi, 'get').mockResolvedValue(detail(unrated, { periods: [] }));
-    const check = {
-      id: 'c1',
-      checkedOn: '2026-10-05',
-      bankBalance: '50123.00',
-      calculated: null,
-      difference: null,
-    };
-    vi.spyOn(depositsApi, 'addCheck').mockResolvedValue(
-      detail(unrated, { periods: [], checks: [check], lastCheck: check }),
-    );
-    open(`/deposits/${unrated.id}?currency=RUB`);
-    await user.click(await screen.findByRole('button', { name: 'Check balance' }));
-    const dialog = screen.getByRole('dialog', { name: 'Check against the bank' });
-    await user.clear(within(dialog).getByLabelText('Date'));
-    await user.type(within(dialog).getByLabelText('Date'), '2026-10-05');
-    await user.type(within(dialog).getByLabelText('Balance in the bank, RUB'), '50123');
-    await user.click(within(dialog).getByRole('button', { name: 'Save check' }));
-    const messages = await screen.findByRole('region', { name: 'Messages' });
-    await waitFor(() => expect(messages).toHaveTextContent('Balance check saved'));
-    expect(messages).toHaveTextContent('Not compared: the interest is missing');
-    expect(messages).not.toHaveTextContent('agree');
-  });
-
   it('keeps the interest figures of an account once a rate is in force', async () => {
     const rated: Deposit = {
       ...unrated,
@@ -939,16 +894,6 @@ describe('DEP-DETAIL: one deposit', () => {
     // The last page ends with the top-up that opened the deposit, which has no Remove.
     expect(within(movements).getAllByRole('row')).toHaveLength(4);
     expect(within(movements).getAllByRole('button', { name: /^Remove/ })).toHaveLength(2);
-  });
-
-  it('tells a capitalizing deposit that the bank balance leaves out the interest not yet added', async () => {
-    const user = userEvent.setup();
-    vi.spyOn(depositsApi, 'get').mockResolvedValue(detail(dollars));
-    open(`/deposits/${dollars.id}?currency=USD`);
-    await user.click(await screen.findByRole('button', { name: 'Check balance' }));
-    expect(screen.getByRole('dialog', { name: 'Check against the bank' })).toHaveTextContent(
-      'without the interest earned since the last interest date',
-    );
   });
 
   it('keeps the interest a capitalizing deposit owes after an early closure visible', async () => {
@@ -1075,82 +1020,6 @@ describe('DEP-DETAIL: one deposit', () => {
       'The deposit could not have had this movement',
     );
   });
-
-  it('saves a balance check and shows the difference', async () => {
-    const user = userEvent.setup();
-    vi.spyOn(depositsApi, 'get').mockResolvedValue(detail(savings));
-    const check = {
-      id: 'c1',
-      checkedOn: '2026-10-11',
-      bankBalance: '100330.00',
-      calculated: '100328.77',
-      difference: '1.23',
-    };
-    const addCheck = vi
-      .spyOn(depositsApi, 'addCheck')
-      .mockResolvedValue(detail(savings, { checks: [check], lastCheck: check }));
-    open(`/deposits/${savings.id}`);
-    await user.click(await screen.findByRole('button', { name: 'Check balance' }));
-    const dialog = screen.getByRole('dialog', { name: 'Check against the bank' });
-    expect(dialog).toHaveTextContent('and all the interest earned so far');
-    await user.clear(within(dialog).getByLabelText('Date'));
-    await user.type(within(dialog).getByLabelText('Date'), '2026-10-11');
-    await user.type(within(dialog).getByLabelText('Balance in the bank, RUB'), '100330');
-    await user.click(within(dialog).getByRole('button', { name: 'Save check' }));
-    await waitFor(() =>
-      expect(addCheck).toHaveBeenCalledWith(savings.id, {
-        requestId: expect.any(String),
-        checkedOn: '2026-10-11',
-        bankBalance: '100330',
-      }),
-    );
-    const checks = await screen.findByRole('region', { name: 'Checks against the bank' });
-    expect(within(checks).getByText('+₽1')).toBeInTheDocument();
-    // TOAST-CHECK: the toast says what the check found, as the prototype's does.
-    expect(screen.getByRole('region', { name: 'Messages' })).toHaveTextContent(
-      'Balance check savedDiffers by +₽1',
-    );
-  });
-
-  it('shows a bank balance below the calculated one with a single minus', async () => {
-    const check = {
-      id: 'c2',
-      checkedOn: '2026-10-11',
-      bankBalance: '100327.54',
-      calculated: '100328.77',
-      difference: '-1.23',
-    };
-    vi.spyOn(depositsApi, 'get').mockResolvedValue(
-      detail(savings, { checks: [check], lastCheck: check }),
-    );
-    open(`/deposits/${savings.id}`);
-    expect((await screen.findAllByText('-₽2')).length).toBeGreaterThan(0);
-    expect(screen.queryByText('--₽2')).not.toBeInTheDocument();
-  });
-
-  it.each([
-    ['1.23', '+₽1'],
-    ['-1.23', '-₽2'],
-  ])(
-    'RUB-CHECK rounds computed %s differences in the checks and the summary',
-    async (difference, signed) => {
-      const check = {
-        id: 'rounding-check',
-        checkedOn: '2026-10-11',
-        bankBalance: '100330.45',
-        calculated: difference.startsWith('-') ? '100331.68' : '100329.22',
-        difference,
-      };
-      vi.spyOn(depositsApi, 'get').mockResolvedValue(
-        detail(savings, { checks: [check], lastCheck: check }),
-      );
-      open(`/deposits/${savings.id}`);
-      const checks = await screen.findByRole('region', { name: 'Checks against the bank' });
-      expect(within(checks).getByText(signed)).toBeInTheDocument();
-      expect(screen.getByText('Last check').parentElement).toHaveTextContent(signed);
-      expect(checks).toHaveTextContent('₽100,330.45');
-    },
-  );
 
   it('asks before deleting and goes back to the list', async () => {
     const user = userEvent.setup();
@@ -1868,7 +1737,6 @@ describe('DEP-CLOSE: a deposit is closed and kept as history', () => {
     await userEvent.setup().click(summary);
     expect(row).toBeVisible();
     expect(row).toHaveTextContent('closed Oct 5, 2026');
-    expect(row).not.toHaveTextContent('Differs from the bank');
     expect(row.querySelector('.deposit-product__status')).toHaveTextContent('Closed');
   });
 
@@ -2200,22 +2068,13 @@ describe('the deposit page', () => {
     },
   );
 
-  it('classes-15 lists the periods, movements and checks as rows on a phone, without a table', async () => {
+  it('classes-15 lists the periods and movements as rows on a phone, without a table', async () => {
     phone();
     setValueView('real');
-    const check = {
-      id: 'c1',
-      checkedOn: '2026-10-11',
-      bankBalance: '100330.00',
-      calculated: '100328.77',
-      difference: '1.23',
-    };
     vi.spyOn(depositsApi, 'get').mockResolvedValue(
       detail(
         { ...savings, real: { official: null, personal: null } },
         {
-          checks: [check],
-          lastCheck: check,
           periods: [
             {
               from: '2026-07-01',
@@ -2244,9 +2103,6 @@ describe('the deposit page', () => {
         name: 'Remove the interest paid out of Aug 1, 2026',
       }),
     ).toBeInTheDocument();
-    const checks = screen.getByRole('list', { name: 'Checks against the bank' });
-    expect(checks).toHaveTextContent('Bank ₽100,330 · App ₽100,328');
-    expect(checks).toHaveTextContent('+₽1');
   });
 });
 
@@ -2327,33 +2183,6 @@ describe('BANKS-LAYOUT: the Banks list as the prototype lays it out', () => {
     expect(within(card).queryByText('Interest and balance details')).toBeNull();
     expect(within(card).queryByText('Not checked against the bank yet')).toBeNull();
     expect(within(card).queryByRole('status')).toBeNull();
-  });
-
-  it('BANKS-ROW-CHECK says on the row when the last bank check found a difference, and nothing for a match', async () => {
-    const differing: Deposit = {
-      ...savings,
-      lastCheck: {
-        checkedOn: '2026-10-04',
-        bankBalance: '100330.45',
-        calculated: '100329.22',
-        difference: '1.23',
-      },
-    };
-    const matching: Deposit = {
-      ...dollars,
-      lastCheck: {
-        checkedOn: '2026-10-04',
-        bankBalance: '5052.07',
-        calculated: '5052.07',
-        difference: '0.00',
-      },
-    };
-    vi.spyOn(depositsApi, 'list').mockResolvedValue(list([differing, matching]));
-    open('/deposits?currency=RUB');
-    expect(
-      within(await row(/Savings A/)).getByText(/Differs from the bank by ₽1\b/),
-    ).toBeInTheDocument();
-    expect(within(await row(/Dollar B/)).queryByText(/Differs from the bank/)).toBeNull();
   });
 
   it('BANKS-HEAD gives the bank the head a broker has: a framed icon, a 16 px name and the total', async () => {
@@ -2499,5 +2328,49 @@ describe('DEPOSIT-LAYOUT: the deposit page as the prototype lays it out', () => 
     expect(
       within(screen.getByRole('region', { name: 'Interest by period' })).queryByRole('table'),
     ).toBeNull();
+  });
+});
+
+describe('DEP-NO-CHECKS: balance checks are not part of the interface (owner, 2026-12-20)', () => {
+  const saved = {
+    checkedOn: '2026-10-05',
+    bankBalance: '100401.00',
+    calculated: '100400.00',
+    difference: '1.00',
+  };
+
+  it('DEP-NO-CHECKS the deposit page offers no balance check and shows none of the saved ones', async () => {
+    vi.spyOn(depositsApi, 'get').mockResolvedValue(
+      detail(savings, { checks: [{ id: 'c1', ...saved }], lastCheck: saved }),
+    );
+    open(`/deposits/${savings.id}?currency=RUB`);
+    await screen.findByRole('button', { name: 'Record movement' });
+    expect(screen.queryByRole('button', { name: 'Check balance' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Checks against the bank' })).toBeNull();
+    expect(screen.queryByText('Last check')).toBeNull();
+    expect(screen.queryByText(/against the bank|balance check/i)).toBeNull();
+    // Neither the bank's balance nor the difference a saved check found.
+    expect(screen.queryByText(/100,401/)).toBeNull();
+    expect(screen.queryByText(/Matches|Differs/)).toBeNull();
+  });
+
+  it.each([
+    ['never checked', null],
+    ['last checked months ago', { ...saved, checkedOn: '2026-07-02' }],
+  ])('DEP-NO-CHECKS no reminder to check a running deposit %s', async (_, lastCheck) => {
+    vi.spyOn(depositsApi, 'get').mockResolvedValue(detail(savings, { lastCheck }));
+    open(`/deposits/${savings.id}?currency=RUB`);
+    await screen.findByRole('button', { name: 'Record movement' });
+    expect(screen.queryByText(/checked against the bank/i)).toBeNull();
+    // Nothing else needs the owner's eye on this deposit, so no banner at all.
+    expect(document.querySelector('.ui-banner')).toBeNull();
+  });
+
+  it('DEP-NO-CHECKS the Banks list says nothing of checks, even where a saved one differs', async () => {
+    vi.spyOn(depositsApi, 'list').mockResolvedValue(list([{ ...savings, lastCheck: saved }]));
+    open('/deposits?currency=RUB');
+    await screen.findByRole('region', { name: 'Synthetic Bank' });
+    expect(screen.queryByText(/Differs from the bank/)).toBeNull();
+    expect(screen.queryByText(/balance check/i)).toBeNull();
   });
 });

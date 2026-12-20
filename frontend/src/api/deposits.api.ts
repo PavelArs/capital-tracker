@@ -1,7 +1,8 @@
 import apiClient from './client';
 import type { AccountingCurrency } from './portfolio-valuation.api';
 
-// DEP-ACCRUAL, DEP-CHECK: bank deposits the owner entered once; interest and value are computed.
+// DEP-ACCRUAL: bank deposits the owner entered once; interest and value are computed. Balance
+// checks saved before they left the interface (owner, 2026-12-20) still come in the answers.
 
 export type DepositCurrency = AccountingCurrency;
 /** A term deposit runs to an end date at a rate; an account has a balance and no term (DEP-ACCOUNT). */
@@ -217,10 +218,4 @@ export const depositsApi = {
     change: { effectiveFrom: string; ratePercent: string },
   ): Promise<DepositDetail> =>
     (await apiClient.post<DepositDetail>(`${one(id)}/rates`, change)).data,
-
-  addCheck: async (
-    id: string,
-    check: { requestId: string; checkedOn: string; bankBalance: string },
-  ): Promise<DepositDetail> =>
-    (await apiClient.post<DepositDetail>(`${one(id)}/checks`, check)).data,
 };

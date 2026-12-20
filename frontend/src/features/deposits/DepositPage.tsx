@@ -1,10 +1,5 @@
 import { cachedReads } from '@api/cached-reads';
-import {
-  type DepositCheck,
-  type DepositDetail,
-  type DepositReal,
-  depositsApi,
-} from '@api/deposits.api';
+import { type DepositDetail, type DepositReal, depositsApi } from '@api/deposits.api';
 import type { AccountingCurrency } from '@api/portfolio-valuation.api';
 import { useToast } from '@contexts/ToastContext';
 import { isAxiosError } from 'axios';
@@ -34,7 +29,6 @@ import { useValueView } from '../shell/value-view';
 import DepositChart from './DepositChart';
 import {
   AddDepositDialog,
-  CheckDialog,
   CloseDepositDialog,
   DeleteDepositDialog,
   MovementDialog,
@@ -61,7 +55,7 @@ import {
 import '../shell/shell-page.css';
 import './deposits.css';
 
-type Dialog = 'movement' | 'check' | 'rate' | 'close' | 'move' | 'delete' | null;
+type Dialog = 'movement' | 'rate' | 'close' | 'move' | 'delete' | null;
 
 /** The interest posted so far, newest first, five periods a page: a daily deposit has many. */
 function InterestPeriods({
@@ -180,69 +174,6 @@ function Movements({
         </table>
       </div>
       {paged.pager && <Pager {...paged.pager} label="movements" />}
-    </>
-  );
-}
-
-/** The bank balances entered against the app's figure, five a page. */
-function Checks({
-  checks,
-  currency,
-}: {
-  checks: DepositDetail['checks'];
-  currency: AccountingCurrency;
-}) {
-  const paged = usePages(checks, (check) => check.id);
-  const narrow = useNarrowScreen();
-  const difference = (row: DepositDetail['checks'][number]) =>
-    row.difference === null
-      ? 'Not compared'
-      : Number(row.difference) === 0
-        ? '—'
-        : money(row.difference, currency, true);
-  if (narrow)
-    return (
-      <>
-        <ol className="ui-rows deposit-rows" aria-label="Checks against the bank">
-          {paged.rows.map((row) => (
-            <li key={row.id} className={rowClass()}>
-              <ListRowText
-                title={dateText(row.checkedOn)}
-                detail={`Bank ${money(row.bankBalance, currency, false, 'exact')} · App ${money(row.calculated, currency)}`}
-                amount={difference(row)}
-                value="Difference"
-              />
-            </li>
-          ))}
-        </ol>
-        {paged.pager && <Pager {...paged.pager} label="checks" />}
-      </>
-    );
-  return (
-    <>
-      <div className="ui-table-wrap">
-        <table className="ui-table">
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th className="ui-num">Bank</th>
-              <th className="ui-num">App</th>
-              <th className="ui-num">Difference</th>
-            </tr>
-          </thead>
-          <tbody>
-            {paged.rows.map((row) => (
-              <tr key={row.id}>
-                <td>{dateText(row.checkedOn)}</td>
-                <td className="ui-num">{money(row.bankBalance, currency, false, 'exact')}</td>
-                <td className="ui-num">{money(row.calculated, currency)}</td>
-                <td className="ui-num">{difference(row)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {paged.pager && <Pager {...paged.pager} label="checks" />}
     </>
   );
 }
@@ -413,18 +344,6 @@ function MaturityStat({ deposit, own, basis, showReal }: FigureProps) {
   );
 }
 
-function checkValue(check: DepositCheck, own: AccountingCurrency): string {
-  if (check.difference === null) return 'Not compared';
-  return Number(check.difference) === 0 ? 'Matches' : money(check.difference, own, true);
-}
-
-function checkHint(check: DepositCheck, own: AccountingCurrency): string {
-  const bank = `${dateText(check.checkedOn)}: bank ${money(check.bankBalance, own, false, 'exact')}`;
-  return check.calculated === null
-    ? `${bank}. The app cannot say what the bank should show while the interest is missing.`
-    : `${bank}, app ${money(check.calculated, own)}`;
-}
-
 /** The figures of the deposit, each only where the answer has it. */
 function DepositStats({
   deposit,
@@ -433,7 +352,6 @@ function DepositStats({
   showReal,
   real,
 }: FigureProps & { real: DepositReal | null }) {
-  const check = deposit.lastCheck ?? null;
   const principalRounding =
     !deposit.capitalized || deposit.interestPosted === '0.00' ? 'exact' : 'down';
   return (
@@ -475,9 +393,6 @@ function DepositStats({
           />
         )}
         <MaturityStat deposit={deposit} own={own} basis={basis} showReal={showReal} />
-        {check && (
-          <Stat label="Last check" value={checkValue(check, own)} hint={checkHint(check, own)} />
-        )}
       </Stats>
     </Card>
   );
@@ -561,34 +476,6 @@ function PeriodsCard({ deposit, own, basis, showReal }: FigureProps) {
   );
 }
 
-// What a saved check found: the bank and the app agree, or by how much they differ. Said only
-// when that day has one check, so it is the one just saved.
-function checkResult(next: DepositDetail, checkedOn: string) {
-  const rows = next.checks.filter((row) => row.checkedOn === checkedOn);
-  if (rows.length !== 1) return undefined;
-  if (rows[0].difference === null) return 'Not compared: the interest is missing';
-  return Number(rows[0].difference) === 0
-    ? 'The bank and the app agree'
-    : `Differs by ${money(rows[0].difference, next.currency, true)}`;
-}
-
-/** The bank balances entered, or how to start checking. */
-function ChecksCard({ deposit, own }: { deposit: DepositDetail; own: AccountingCurrency }) {
-  return (
-    <Card labelledBy="deposit-checks">
-      <CardHeader id="deposit-checks" title="Checks against the bank" />
-      {deposit.checks.length === 0 ? (
-        <p className="ui-muted">
-          Enter the balance the bank's app shows now and then. A difference means a missed payout or
-          a different rate.
-        </p>
-      ) : (
-        <Checks checks={deposit.checks} currency={own} />
-      )}
-    </Card>
-  );
-}
-
 /** The dialog open on the page, if any. */
 function OpenDialog({
   dialog,
@@ -602,7 +489,7 @@ function OpenDialog({
   deposit: DepositDetail;
   own: AccountingCurrency;
   onClose: () => void;
-  onSaved: (next: DepositDetail, title: string, detail?: string) => void;
+  onSaved: (next: DepositDetail, title: string) => void;
   onDeleted: () => void;
 }) {
   if (dialog === 'movement')
@@ -613,18 +500,6 @@ function OpenDialog({
         depositKind={deposit.kind}
         onClose={onClose}
         onSaved={(next) => onSaved(next, 'Movement recorded')}
-      />
-    );
-  if (dialog === 'check')
-    return (
-      <CheckDialog
-        id={deposit.id}
-        currency={own}
-        capitalized={deposit.capitalized}
-        onClose={onClose}
-        onSaved={(next, checkedOn) =>
-          onSaved(next, 'Balance check saved', checkResult(next, checkedOn))
-        }
       />
     );
   if (dialog === 'close')
@@ -661,7 +536,7 @@ function removeFailure(error: unknown): string {
   return typeof message === 'string' ? message : 'Could not remove it. Try again.';
 }
 
-// DEP-DETAIL: one deposit with its computed interest, its movements and its checks.
+// DEP-DETAIL: one deposit with its computed interest and its movements.
 export default function DepositPage() {
   const { depositId = '' } = useParams();
   const { data: deposit, error, replace, reload } = useCachedRead(cachedReads.deposit, depositId);
@@ -678,10 +553,10 @@ export default function DepositPage() {
   const missing = isAxiosError(error) && error.response?.status === 404;
   const failed = error !== null && !missing && deposit === null;
 
-  const saved = (next: DepositDetail, title: string, detail?: string) => {
+  const saved = (next: DepositDetail, title: string) => {
     replace(next);
     setDialog(null);
-    toast.show({ tone: 'success', title, ...(detail ? { detail } : {}) });
+    toast.show({ tone: 'success', title });
   };
   const back = withCurrency('/deposits', asked);
 
@@ -735,14 +610,9 @@ export default function DepositPage() {
               </div>
             }
             actions={
-              <>
-                <Button variant="ghost" icon="plus" onClick={() => setDialog('movement')}>
-                  Record movement
-                </Button>
-                <Button variant="secondary" icon="check" onClick={() => setDialog('check')}>
-                  Check balance
-                </Button>
-              </>
+              <Button variant="secondary" icon="plus" onClick={() => setDialog('movement')}>
+                Record movement
+              </Button>
             }
           />
           <DepositNotes deposit={deposit} onDialog={setDialog} />
@@ -767,15 +637,11 @@ export default function DepositPage() {
             />
           </Card>
 
-          <ChecksCard deposit={deposit} own={own} />
-
           <div className="deposit-actions">
             <Button variant="ghost" destructive icon="trash" onClick={() => setDialog('delete')}>
               Delete deposit
             </Button>
-            <span className="ui-sub">
-              Removes the deposit with its movements, balance checks and rate changes.
-            </span>
+            <span className="ui-sub">Removes the deposit and everything entered for it.</span>
           </div>
 
           {dialog === 'move' ? (
