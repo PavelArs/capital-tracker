@@ -184,10 +184,11 @@ async function withoutCa() {
 }
 
 async function main() {
-  assert.equal(axios.VERSION, '1.21.1', 'Exercise the actual release Axios version');
+  assert.equal(axios.VERSION, '1.22.0', 'Exercise the actual release Axios version');
   for (const name of ['HTTP_PROXY', 'HTTPS_PROXY']) {
     assert.equal(process.env[name], proxy.origin, `Use the real configured ${name}`);
   }
+  assert.equal(process.env.NODE_USE_ENV_PROXY, '1', 'Node opens the tunnel (PROXY-BUSY-LOOP)');
   assert.notEqual(
     process.env.NODE_TLS_REJECT_UNAUTHORIZED,
     '0',
@@ -212,7 +213,10 @@ async function main() {
       [{ method: 'GET', url: bitcoinUrl }],
       'Record the real decrypted HTTPS GET, not the CONNECT authority',
     );
-    console.log('PASS real release Axios HTTPS CONNECT returns BTC1.25 and records its actual URL');
+    console.log(
+      'PASS real release Axios HTTPS through the CONNECT proxy returns BTC1.25 and records its ' +
+        'actual URL',
+    );
 
     const beforeUntrusted = await control('/__control/requests');
     const env = { ...process.env };
@@ -323,6 +327,44 @@ async function main() {
     const rates = await axios.get('https://api.exchangerate-api.com/v4/latest/USD', { timeout });
     assert.equal(rates.data.rates.EUR, 0.9);
     console.log('PASS all three allowed HTTPS provider hosts use the local TLS fixture');
+
+    // PROXY-BUSY-LOOP: since Node 26.15.0 a request fails with "socket hang up" when its new
+    // socket already holds unread bytes as it is handed over. Through the proxy, a busy event
+    // loop lets the provider's TLS reply arrive first; requests on Node's default agent and on
+    // a provider client's own agent must still be answered.
+    const clients = '/app/backend/dist/wallet-addresses/provider-client.js';
+    const { newConnectionAgents } = require(clients);
+    const connectTls = tls.connect;
+    let tlsConnects = 0;
+    tls.connect = function busyAfterTlsConnect(...args) {
+      const socket = connectTls.apply(this, args);
+      tlsConnects++;
+      process.nextTick(() => {
+        const until = Date.now() + 40;
+        while (Date.now() < until);
+      });
+      return socket;
+    };
+    try {
+      for (const [agent, options] of [
+        ['default agent', {}],
+        ['provider client agent', { httpsAgent: newConnectionAgents().httpsAgent }],
+      ]) {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          // As the provider clients send them: no redirects, Node's own transport.
+          const response = await axios.get(bitcoinUrl, { timeout, maxRedirects: 0, ...options });
+          assert.equal(response.status, 200, `The ${agent} answers through a busy event loop`);
+          assert.equal(response.data.address, address);
+        }
+      }
+    } finally {
+      tls.connect = connectTls;
+    }
+    assert.equal(tlsConnects, 6, 'Every request blocked the event loop after its TLS connect');
+    console.log(
+      'PASS PROXY-BUSY-LOOP provider requests through the proxy are answered on the default ' +
+        'and a client agent while the event loop is busy',
+    );
   } finally {
     await control('/__control/reset', {});
   }

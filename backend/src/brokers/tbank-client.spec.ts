@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
-import { createServer as createSecureServer } from 'node:https';
+import { type AgentOptions, createServer, type IncomingHttpHeaders, type Server } from 'node:http';
+import { createServer as createSecureServer, globalAgent as httpsGlobalAgent } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -849,6 +849,25 @@ describe('BROKER-CONNECT: trusting the root T-Bank signs with', () => {
       }
     } finally {
       rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('PROXY-BUSY-LOOP the agent for the added root takes the proxy settings Node gave its agent', () => {
+    const optionsOf = (agent: object) => (agent as { options: AgentOptions }).options;
+    const agentOf = (client: TBankClient) => (client as unknown as { agent: object }).agent;
+    // As NODE_USE_ENV_PROXY=1 sets it; a synthetic proxy address only.
+    const proxyEnv = { HTTPS_PROXY: 'http://proxy.invalid:8443', NO_PROXY: 'localhost' };
+    const before = optionsOf(httpsGlobalAgent).proxyEnv;
+    try {
+      optionsOf(httpsGlobalAgent).proxyEnv = undefined;
+      const without = optionsOf(agentOf(new TBankClient({ extraRoots: ['root'] })));
+      expect('proxyEnv' in without).toBe(false);
+      optionsOf(httpsGlobalAgent).proxyEnv = proxyEnv;
+      expect(optionsOf(agentOf(new TBankClient({ extraRoots: ['root'] })))).toMatchObject({
+        proxyEnv,
+      });
+    } finally {
+      optionsOf(httpsGlobalAgent).proxyEnv = before;
     }
   });
 });
