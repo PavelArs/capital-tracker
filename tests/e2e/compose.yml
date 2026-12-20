@@ -22,6 +22,10 @@ x-backend: &backend
     HTTPS_PROXY: http://providers:8080
     HTTP_PROXY: http://providers:8080
     NO_PROXY: localhost,127.0.0.1,postgres,backend,frontend,providers
+    # PROXY-BUSY-LOOP: Node, not axios, tunnels provider requests through the fixture proxy.
+    # Since Node 26.15.0 axios' tunnel can fail a request with "socket hang up" when the
+    # fixture's TLS reply arrives before the socket is handed over (a busy event loop).
+    NODE_USE_ENV_PROXY: "1"
     NODE_EXTRA_CA_CERTS: /run/acceptance/provider-ca.pem
     # Synthetic key the providers fixture accepts for its Etherscan stub; never a real one.
     ETHERSCAN_API_KEY: acceptance-etherscan-key

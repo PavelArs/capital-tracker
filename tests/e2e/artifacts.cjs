@@ -203,6 +203,7 @@ for (const path of ['/tests', '/app/tests', '/app/backend/src', '/app/.env', '/a
   assert.equal(fs.existsSync(path), false, 'No fixture/source/env path: ' + path);
 }
 assert.equal(process.env.NODE_EXTRA_CA_CERTS, undefined, 'Production image must not carry fixture TLS trust');
+assert.equal(process.env.NODE_USE_ENV_PROXY, undefined, 'Production image must not carry the acceptance proxy setting');
 assert.notEqual(process.env.NODE_TLS_REJECT_UNAUTHORIZED, '0', 'Normal TLS verification remains enabled');
 function walk(path) {
   for (const entry of fs.readdirSync(path, { withFileTypes: true })) {

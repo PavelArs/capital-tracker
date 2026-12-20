@@ -1,6 +1,7 @@
-import { Agent } from 'node:https';
+import { Agent, globalAgent } from 'node:https';
 import { rootCertificates } from 'node:tls';
 import axios from 'axios';
+import { nodeProxy } from '../wallet-addresses/provider-client';
 
 // BROKER-CONNECT: the T-Invest API (T-Bank's free broker API) read with the owner's read-only
 // token. Requests are JSON over HTTPS to the REST gateway of the gRPC contract; the token goes
@@ -435,7 +436,7 @@ export class TBankClient {
     this.baseUrl = options.baseUrl ?? DEFAULT_BASE_URL;
     this.timeoutMs = options.timeoutMs ?? 10_000;
     this.agent = options.extraRoots?.length
-      ? new Agent({ ca: [...rootCertificates, ...options.extraRoots] })
+      ? new Agent({ ca: [...rootCertificates, ...options.extraRoots], ...nodeProxy(globalAgent) })
       : undefined;
   }
 

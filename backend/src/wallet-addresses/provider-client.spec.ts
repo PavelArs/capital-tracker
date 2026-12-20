@@ -1,11 +1,26 @@
 import { once } from 'node:events';
-import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
+import {
+  type AgentOptions,
+  createServer,
+  globalAgent as httpGlobalAgent,
+  type IncomingHttpHeaders,
+  type Server,
+} from 'node:http';
+import { Agent as HttpsAgent, globalAgent as httpsGlobalAgent } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { Logger } from '@nestjs/common';
 import { BlockbookClient } from './blockbook-client';
 import { EsploraClient, parsePage as parseEsploraPage } from './esplora-client';
 import { HorizonClient, parseBalance } from './horizon-client';
-import { errorCode, integer, list, loggedDetail, record } from './provider-client';
+import {
+  errorCode,
+  integer,
+  list,
+  loggedDetail,
+  newConnectionAgents,
+  nodeProxy,
+  record,
+} from './provider-client';
 import { parseAccountValues, parseEpoch, SolanaRpcClient } from './solana-rpc-client';
 import { parseTip, TronGridClient } from './trongrid-client';
 
@@ -346,6 +361,33 @@ describe('Shared provider client helpers', () => {
     expect(errorCode({ code: 7, name: 'TypeError' })).toBe('TypeError');
     for (const unknown of [{}, null, undefined, 'text', { name: '' }])
       expect(errorCode(unknown)).toBe('unknown error');
+  });
+
+  it('PROXY-BUSY-LOOP a client’s own agents take the proxy settings Node gave its agents, and none without them', () => {
+    const optionsOf = (agent: object) => (agent as { options: AgentOptions }).options;
+    // As NODE_USE_ENV_PROXY=1 sets them; synthetic proxy addresses only.
+    const httpProxy = { HTTP_PROXY: 'http://proxy.invalid:8080', NO_PROXY: 'localhost' };
+    const httpsProxy = { HTTPS_PROXY: 'http://proxy.invalid:8443', NO_PROXY: 'localhost' };
+    expect(nodeProxy(new HttpsAgent({ proxyEnv: httpsProxy }))).toEqual({ proxyEnv: httpsProxy });
+    expect(nodeProxy(new HttpsAgent())).toEqual({});
+    const before = [optionsOf(httpGlobalAgent).proxyEnv, optionsOf(httpsGlobalAgent).proxyEnv];
+    try {
+      optionsOf(httpGlobalAgent).proxyEnv = undefined;
+      optionsOf(httpsGlobalAgent).proxyEnv = undefined;
+      const without = newConnectionAgents();
+      expect('proxyEnv' in optionsOf(without.httpAgent)).toBe(false);
+      expect('proxyEnv' in optionsOf(without.httpsAgent)).toBe(false);
+      optionsOf(httpGlobalAgent).proxyEnv = httpProxy;
+      optionsOf(httpsGlobalAgent).proxyEnv = httpsProxy;
+      const agents = newConnectionAgents();
+      expect(optionsOf(agents.httpAgent)).toMatchObject({ keepAlive: false, proxyEnv: httpProxy });
+      expect(optionsOf(agents.httpsAgent)).toMatchObject({
+        keepAlive: false,
+        proxyEnv: httpsProxy,
+      });
+    } finally {
+      [optionsOf(httpGlobalAgent).proxyEnv, optionsOf(httpsGlobalAgent).proxyEnv] = before;
+    }
   });
 
   it('keeps 160 characters of what was said, redacted before the cut, on one line', () => {
