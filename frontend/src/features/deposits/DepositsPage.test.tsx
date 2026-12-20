@@ -2018,7 +2018,7 @@ describe('DEP-MOVE: a new deposit opened with the money of another', () => {
     const dialog = screen.getByRole('dialog', { name: 'Add bank deposit' });
     expect(within(dialog).getByLabelText('Money from')).toHaveDisplayValue('Savings A, ₽103,024');
     expect(within(dialog).getByLabelText('Bank')).toHaveValue('Synthetic Bank');
-    expect(within(dialog).getByLabelText('Amount put in')).toHaveValue('103024.66');
+    expect(within(dialog).getByLabelText('Amount put in')).toHaveValue('103,024.66');
     expect(within(dialog).getByRole('radio', { name: 'USD' })).toBeDisabled();
     expect(dialog).toHaveTextContent(
       'The amount leaves Savings A on the opening day, so it is not counted twice.',
