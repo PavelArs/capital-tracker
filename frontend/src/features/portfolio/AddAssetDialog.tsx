@@ -12,7 +12,7 @@ import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { Banner } from '@/ui/Banner';
 import { Button } from '@/ui/Button';
 import { Field } from '@/ui/Field';
-import { Affix, Input, Select, Textarea } from '@/ui/inputs';
+import { Affix, Input, NumberInput, Select, Textarea } from '@/ui/inputs';
 import Modal, { ModalBody, ModalFooter, ModalHeader } from '@/ui/Modal';
 import { SegmentedControl } from '@/ui/SegmentedControl';
 import { answered, requestFailure } from '@/utils/request-failure';
@@ -438,13 +438,12 @@ export default function AddAssetDialog({ onClose, onAdded }: Props) {
               error={problemOf(found, 'amount')}
             >
               {(control) => (
-                <Input
+                <NumberInput
                   {...control}
-                  numeric
-                  placeholder="e.g. 150000"
+                  placeholder="e.g. 150,000"
                   value={entry.amount}
                   disabled={balanceUnsure}
-                  onChange={(event) => update({ amount: event.target.value })}
+                  onValueChange={(value) => update({ amount: value })}
                   onBlur={leave('amount')}
                 />
               )}
@@ -583,13 +582,12 @@ function ValueField({
     >
       {(control) => (
         <Affix suffix={currency}>
-          <Input
+          <NumberInput
             {...control}
-            numeric
-            placeholder={crypto ? 'e.g. 5000' : 'Same as amount'}
+            placeholder={crypto ? 'e.g. 5,000' : 'Same as amount'}
             value={value}
             disabled={unsure}
-            onChange={(event) => onChange(event.target.value)}
+            onValueChange={onChange}
             onBlur={onLeave}
           />
         </Affix>

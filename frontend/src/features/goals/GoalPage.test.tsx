@@ -527,9 +527,9 @@ describe('GOAL-TERMS: changing and deleting a goal from its page', () => {
     const dialog = await edit(user);
     expect(within(dialog).getByLabelText('Name')).toHaveValue('Down payment A');
     // goals-20: the sums as the owner entered them, without the padded cents.
-    expect(within(dialog).getByLabelText('Sum to reach')).toHaveValue('22000000');
+    expect(within(dialog).getByLabelText('Sum to reach')).toHaveValue('22,000,000');
     expect(within(dialog).getByLabelText('Expected return, % a year')).toHaveValue('14');
-    expect(within(dialog).getByLabelText(/^You put in a month/)).toHaveValue('150000');
+    expect(within(dialog).getByLabelText(/^You put in a month/)).toHaveValue('150,000');
     await user.clear(within(dialog).getByLabelText('Name'));
     await user.type(within(dialog).getByLabelText('Name'), 'Flat');
     await user.click(within(dialog).getByRole('button', { name: 'Save goal' }));

@@ -6,7 +6,7 @@ import { type FormEvent, useId, useRef, useState } from 'react';
 import { Banner } from '@/ui/Banner';
 import { Field } from '@/ui/Field';
 import { SaveFooter } from '@/ui/FormDialog';
-import { Affix, Input } from '@/ui/inputs';
+import { Affix, NumberInput } from '@/ui/inputs';
 import Modal, { ModalBody, ModalHeader } from '@/ui/Modal';
 import { requestFailure } from '@/utils/request-failure';
 import { newRequestId } from '../accounting/feedback';
@@ -155,13 +155,12 @@ export default function UpdatePriceDialog({
           >
             {(control) => (
               <Affix suffix={currency}>
-                <Input
+                <NumberInput
                   {...control}
                   ref={input}
-                  numeric
                   autoComplete="off"
                   value={value}
-                  onChange={(event) => setValue(event.target.value)}
+                  onValueChange={setValue}
                   onBlur={() => setLeft(true)}
                 />
               </Affix>

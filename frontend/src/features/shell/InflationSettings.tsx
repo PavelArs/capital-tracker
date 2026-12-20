@@ -7,7 +7,7 @@ import { Button } from '@/ui/Button';
 import { Card, CardHeader } from '@/ui/Card';
 import { ErrorState } from '@/ui/ErrorState';
 import { Field } from '@/ui/Field';
-import { Affix, Input, Select } from '@/ui/inputs';
+import { Affix, NumberInput, Select } from '@/ui/inputs';
 import Modal, { ModalBody, ModalFooter, ModalHeader } from '@/ui/Modal';
 import { SegmentedControl } from '@/ui/SegmentedControl';
 import { SettingRow } from '@/ui/SettingRow';
@@ -173,19 +173,18 @@ function CurrencyRow({
             </label>
             <div style={{ width: '6.5rem' }}>
               <Affix suffix="%">
-                <Input
+                <NumberInput
                   id={`${id}-rate`}
                   aria-labelledby={`${id}-title ${id}-label`}
-                  numeric
-                  type="text"
+                  signed
                   autoComplete="off"
                   placeholder={official?.replace('%', '') ?? 'Official'}
                   value={text}
                   disabled={state === 'saving'}
                   aria-invalid={state === 'invalid' || undefined}
                   aria-describedby={`${id}-hint`}
-                  onChange={(event) => {
-                    setText(event.target.value);
+                  onValueChange={(value) => {
+                    setText(value);
                     if (state !== 'saving') setState('ready');
                   }}
                 />
@@ -317,15 +316,15 @@ function MonthDialog({
             error={tried ? problem : null}
           >
             {(control) => (
-              <Input
+              <NumberInput
                 {...control}
                 ref={field}
-                numeric
+                signed
                 autoComplete="off"
                 placeholder="0.6"
                 value={text}
                 disabled={saving}
-                onChange={(event) => setText(event.target.value)}
+                onValueChange={setText}
               />
             )}
           </Field>

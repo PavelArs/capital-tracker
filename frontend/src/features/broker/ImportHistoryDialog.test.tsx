@@ -258,8 +258,11 @@ it('BROKER-OPENING previews declared earlier holdings and submits them with one 
     fireEvent.change(within(form).getByLabelText(label), { target: { value } });
   change('Opening date (Moscow)', '2024-02-25');
   change('Acquired on (Moscow)', '2024-02-01');
-  await user.type(within(form).getByLabelText('Quantity still held'), '100');
-  await user.type(within(form).getByLabelText('Remaining purchase cost (USD)'), '100');
+  // NUM-FORM: the fields group thousands and take a comma as the point; the plain decimal is sent.
+  await user.type(within(form).getByLabelText('Quantity still held'), '1234,5');
+  await user.type(within(form).getByLabelText('Remaining purchase cost (USD)'), '2500');
+  expect(within(form).getByLabelText('Quantity still held')).toHaveValue('1,234.5');
+  expect(within(form).getByLabelText('Remaining purchase cost (USD)')).toHaveValue('2,500');
   await user.click(within(form).getByRole('button', { name: 'Review opening holdings' }));
   await screen.findByRole('button', { name: 'Edit opening holdings' });
   const opening = {
@@ -268,8 +271,8 @@ it('BROKER-OPENING previews declared earlier holdings and submits them with one 
       {
         asset: 'cash:USD',
         acquiredAt: '2024-02-01T00:00:00+03:00',
-        quantity: '100',
-        costUsd: '100',
+        quantity: '1234.5',
+        costUsd: '2500',
       },
     ],
   };

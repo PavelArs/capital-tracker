@@ -259,7 +259,7 @@ test('OPS-UI: manual and blockchain operations in one Transactions list with fil
   await tradeDrawer.getByRole('button', { name: 'Edit', exact: true }).click();
   const edit = page.getByRole('dialog', { name: 'Edit transaction', exact: true });
   await expect(edit.getByLabel('Amount')).toHaveValue('0.00918359');
-  await expect(edit.getByLabel('Total paid')).toHaveValue('1000');
+  await expect(edit.getByLabel('Total paid')).toHaveValue('1,000');
   await edit.getByRole('button', { name: 'Cancel' }).click();
   await expect(edit).toHaveCount(0);
   expect(errors).toEqual([]);
