@@ -1,5 +1,44 @@
 # Production dependency security record
 
+## Development-only Dependabot alerts — 2026-12-20
+
+`pnpm audit --prod` on `main` (bc8f6e0) reported no known vulnerabilities, but the
+full `pnpm audit` reported 31 development-only findings (22 high, 8 moderate, 1 low),
+the same packages and versions that GitHub's dependency graph lists for Dependabot:
+
+- `@fission-ai/openspec` 2.4.0 pins `skills` 1.9.0 (2.4.1 pins 1.9.1), whose
+  `tar ^7.5.22` resolved to 7.5.24: 22 advisories, all fixed only in tar 8. `skills`
+  1.11.0 moved to `tar ^8.1.5`. openspec's `zod ^4.4.3` resolved to 4.6.5
+  ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5), fixed in 4.6.6).
+- `@nestjs/cli` pins `minimatch` 11.0.9
+  ([GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w), low, fixed in 11.0.10).
+- Jest: `semver` 7.8.5 (`ts-jest ^7.8.5`) and 6.3.1 (`@babel/core ^6.3.1`)
+  ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6), fixed in 7.8.6 and 6.3.2);
+  `glob` 10.5.0 and 13.0.6 and `minimatch` 9.0.9 and 10.2.6 through
+  `babel-plugin-istanbul`'s `test-exclude` 7.0.2, `jest-config`, `jest-runtime` and
+  `@jest/reporters`.
+
+`pnpm-workspace.yaml` now overrides `minimatch@11` to `^11.0.10` (resolves to 11.0.19)
+and `skills@1` to `^1.11.0` (tar 8.1.10), and the lockfile takes zod 4.6.7 and
+semver 7.8.6 and 6.3.2 within their existing ranges. The full audit then reports 5 moderate findings, all in
+Jest: glob [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4),
+[GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c) and
+[GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g), and minimatch
+[GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) and
+[GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4). The latest
+Jest 30.5.2 packages still require `glob ^13`, `babel-plugin-istanbul` 8.0.0 still
+requires `test-exclude ^7` (`glob ^10`, which brings `minimatch` 9), and even
+`test-exclude` 8.0.0 requires `glob ^13` and `minimatch ^10`, so the fixes need major
+versions under Jest; they stay visible here and are not overridden. Jest only matches the repository's own test paths.
+
+OpenSpec 2.4.0 with `skills` 1.11.0 ran `openspec init --tools claude,codex --scope
+project`, `openspec update --force` and `openspec validate --all` in a scratch
+project without errors. openspec imports `getSupportedAgents`, `installSkills`,
+`removeSkills` and, on the interactive `init` path only, `detectAgents`; 1.11.0 still
+exports all four, and `detectAgents` returns the same `{ agents }` shape. Drop the
+`skills` override once an openspec release depends on `skills` 1.11 or later, and the
+`minimatch@11` override once `@nestjs/cli` depends on minimatch 11.0.10 or later.
+
 ## Node 26.15.1 backend image and the acceptance proxy — 2026-12-20
 
 Dependabot's backend Node bump (#471, `node:26.14.0-alpine3.24` → `node:26.15.1-alpine3.24`,
