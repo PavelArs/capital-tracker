@@ -1,4 +1,4 @@
-FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS dependencies
+FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS dependencies
 
 WORKDIR /app
 
@@ -17,7 +17,7 @@ RUN pnpm --dir backend build
 FROM dependencies AS production-dependencies
 RUN pnpm --filter capital-tracker-backend... install --prod --frozen-lockfile
 
-FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS release
+FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS release
 
 # The node 26.13.1 and 26.14.0 Alpine 3.24.4 bases ship busybox 1.37.0-r31 (CVE-2026-140044)
 # and OpenSSL 3.5.9-r0 (CVE-2026-107494, CVE-2026-124709); take the Alpine 3.24 fixes.
