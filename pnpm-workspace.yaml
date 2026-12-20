@@ -14,11 +14,11 @@ allowBuilds:
   '@parcel/watcher': false
   unrs-resolver: false
 
-# GHSA-ghv9-86vm-4v8m (critical, fixed in 7.1.0): cross-env (argon2, production) and
-# @fission-ai/openspec (development, exact 7.0.6 pin) would otherwise keep 7.0.6.
+# GHSA-ghv9-86vm-4v8m (critical, fixed in 7.1.0): cross-env (argon2, production) would
+# otherwise keep 7.0.6 (@fission-ai/openspec 2.4.0 now pins 7.1.2 itself).
 # Development only: @nestjs/cli pins minimatch 11.0.9 (GHSA-3924-r96c-gp9w, fixed in
-# 11.0.10), and @fission-ai/openspec 2.4.1 pins skills 1.9.1, whose tar ^7.5.22 has
-# 22 advisories fixed only in tar 8; skills 1.11.0 moved to tar ^8.1.5.
+# 11.0.10), and @fission-ai/openspec 2.4.0 and 2.4.1 pin skills 1.9.x, whose tar ^7.5.22
+# has 22 advisories fixed only in tar 8; skills 1.11.0 moved to tar ^8.1.5.
 overrides:
   'cross-spawn@7': ^7.1.2
   'minimatch@11': ^11.0.10
