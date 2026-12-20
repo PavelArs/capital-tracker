@@ -338,7 +338,7 @@ describe('NumberInput: amounts as the owner types them', () => {
     expect(plain()).toBe('12');
   });
 
-  it('NUM-UNDO: the letter Z undoes whatever key it sits on (German, French layouts)', () => {
+  it('NUM-UNDO: the letter Z undoes whatever key it sits on (German, French, Dvorak, BÉPO, Russian)', () => {
     render(<Amount initial="7" />);
     fireEvent.change(field(), { target: { value: '78' } });
     expect(field()).toHaveValue('78');
@@ -350,9 +350,15 @@ describe('NumberInput: amounts as the owner types them', () => {
     // French: Z is where W is.
     fireEvent.keyDown(field(), { key: 'z', code: 'KeyW', ctrlKey: true });
     expect(field()).toHaveValue('7');
-    // Dvorak: Ctrl+F sits on the Y key and stays the browser's Find.
+    // Dvorak: Ctrl+F sits on the Y key and stays the browser's Find; its ; sits on Z.
     expect(fireEvent.keyDown(field(), { key: 'f', code: 'KeyY', ctrlKey: true })).toBe(true);
+    expect(fireEvent.keyDown(field(), { key: ';', code: 'KeyZ', ctrlKey: true })).toBe(true);
+    // BÉPO: à sits on Z, a Latin letter that is not Z.
+    expect(fireEvent.keyDown(field(), { key: 'à', code: 'KeyZ', ctrlKey: true })).toBe(true);
     expect(field()).toHaveValue('7');
+    // Russian: Я sits on Z, and is Z.
+    fireEvent.keyDown(field(), { key: 'я', code: 'KeyZ', ctrlKey: true, shiftKey: true });
+    expect(field()).toHaveValue('78');
   });
 
   it('NUM-UNDO: typing over a selection is one step with what follows it', async () => {

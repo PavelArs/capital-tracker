@@ -184,9 +184,15 @@ export function NumberInput({
     ) {
       return;
     }
-    // The letter typed (Z sits elsewhere on German and French keyboards); for a letter that is not
-    // Latin, the physical key, so that Ctrl+Я on a Russian layout is Ctrl+Z.
-    const letter = /^[a-z]$/i.test(event.key) ? `Key${event.key.toUpperCase()}` : event.code;
+    // The letter typed (Z sits elsewhere on German and French keyboards). Only for a letter of
+    // another script, the physical key, so that Ctrl+Я on a Russian layout is Ctrl+Z; a mark or a
+    // Latin letter on that key (Dvorak's ;, BÉPO's à) is not.
+    const typed = event.key;
+    const letter = /^[a-z]$/i.test(typed)
+      ? `Key${typed.toUpperCase()}`
+      : /^\p{L}$/u.test(typed) && !/\p{Script=Latin}/u.test(typed)
+        ? event.code
+        : '';
     const redo =
       letter === 'KeyZ'
         ? shiftKey
@@ -228,6 +234,7 @@ export function NumberInput({
   const endComposing = (event: CompositionEvent<HTMLInputElement>) => {
     const before = composing.current;
     composing.current = null;
+    selection.current = null;
     setDraft(null);
     if (!before) return;
     const field = event.currentTarget;
