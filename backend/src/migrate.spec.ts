@@ -56,14 +56,7 @@ const SETTINGS = {
 };
 
 type Step =
-  | 'initialize'
-  | 'connect'
-  | 'ledger'
-  | 'execute'
-  | 'grant'
-  | 'unlock'
-  | 'release'
-  | 'destroy';
+  'initialize' | 'connect' | 'ledger' | 'execute' | 'grant' | 'unlock' | 'release' | 'destroy';
 type Role = {
   login: unknown;
   admin: unknown;

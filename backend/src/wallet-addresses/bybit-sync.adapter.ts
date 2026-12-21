@@ -61,11 +61,7 @@ export const CONVERTS_LISTED_FROM = Date.UTC(2025, 8, 10);
 
 type EarnColumn = 'flexibleReadTo' | 'onchainReadTo';
 type Column =
-  | 'tradesReadTo'
-  | 'depositsReadTo'
-  | 'internalReadTo'
-  | 'withdrawalsReadTo'
-  | EarnColumn;
+  'tradesReadTo' | 'depositsReadTo' | 'internalReadTo' | 'withdrawalsReadTo' | EarnColumn;
 
 interface AccountRow {
   id: string;

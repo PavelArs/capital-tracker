@@ -5,12 +5,7 @@ import type { EntityManager } from 'typeorm';
 // the change itself and numbered under the deposit's lock. Only the facts History shows are kept.
 
 export type DepositEventKind =
-  | 'opened'
-  | 'movement-added'
-  | 'movement-removed'
-  | 'rate-added'
-  | 'check-added'
-  | 'deleted';
+  'opened' | 'movement-added' | 'movement-removed' | 'rate-added' | 'check-added' | 'deleted';
 
 export interface DepositEventFacts {
   /** The day the action is about; for `opened` the start date. */

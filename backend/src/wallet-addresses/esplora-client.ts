@@ -22,8 +22,7 @@ export interface ChainObservation {
   raw: Record<string, unknown>;
 }
 export type PageResult =
-  | { ok: true; transactions: ChainObservation[] }
-  | { ok: false; reason: ProviderFailure };
+  { ok: true; transactions: ChainObservation[] } | { ok: false; reason: ProviderFailure };
 export type CountResult = { ok: true; count: number } | { ok: false; reason: ProviderFailure };
 
 const hash = /^[0-9a-f]{64}$/;

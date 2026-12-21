@@ -15,11 +15,7 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
  * one read takes.
  */
 export type TBankFailure =
-  | 'rate_limited'
-  | 'unavailable'
-  | 'invalid_response'
-  | 'token_rejected'
-  | 'too_many_operations';
+  'rate_limited' | 'unavailable' | 'invalid_response' | 'token_rejected' | 'too_many_operations';
 export type TBankResult<T> = { ok: true; value: T } | { ok: false; reason: TBankFailure };
 
 /** What the token may do with one broker account. */

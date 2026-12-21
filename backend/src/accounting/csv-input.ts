@@ -5,14 +5,7 @@ import { parseUuid } from './input';
 
 export type CsvBatchState = 'draft' | 'committed' | 'rolled-back';
 export type CsvColumnField =
-  | 'instrument'
-  | 'side'
-  | 'occurredAt'
-  | 'order'
-  | 'quantity'
-  | 'grossUsd'
-  | 'feeUsd'
-  | 'currency';
+  'instrument' | 'side' | 'occurredAt' | 'order' | 'quantity' | 'grossUsd' | 'feeUsd' | 'currency';
 export interface CsvFormat {
   delimiter: ',' | ';';
   decimalSeparator: '.' | ',';

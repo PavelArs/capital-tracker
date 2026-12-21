@@ -22,8 +22,7 @@ export type Listed<T> = { ok: true; items: T[]; end: number } | { ok: false; rea
 
 /** The lists of one pass, read up to `end`: nothing after that block time is complete. */
 export type TronLists<T> =
-  | { ok: true; lists: { items: T[] }[]; end: number }
-  | { ok: false; reason: StepFailure };
+  { ok: true; lists: { items: T[] }[]; end: number } | { ok: false; reason: StepFailure };
 
 /**
  * Every page of one list, up to `maxPages`. A list that has more pages ends before the block time

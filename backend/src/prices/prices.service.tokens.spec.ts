@@ -15,8 +15,7 @@ interface Call {
   parameters: unknown[];
 }
 type Answer =
-  | { ok: true; prices: Map<string, TokenQuote | null> }
-  | { ok: false; reason: PriceFailure };
+  { ok: true; prices: Map<string, TokenQuote | null> } | { ok: false; reason: PriceFailure };
 
 const contract = (prefix: string, index: number) =>
   `0x${prefix}${String(index).padStart(38 - prefix.length + 2, '0')}`;

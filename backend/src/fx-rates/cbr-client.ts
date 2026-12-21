@@ -5,8 +5,7 @@ import type { FxRate, RatedCurrency } from './fx-conversion';
 export type FxFailure = 'rate_limited' | 'unavailable' | 'invalid_response';
 // `detail` names the refused part of an unreadable answer.
 export type RatesResult =
-  | { ok: true; rates: FxRate[] }
-  | { ok: false; reason: FxFailure; detail?: string };
+  { ok: true; rates: FxRate[] } | { ok: false; reason: FxFailure; detail?: string };
 
 // Bank of Russia currency codes for its XML_dynamic series.
 export const CBR_CODES: Readonly<Record<RatedCurrency, string>> = { USD: 'R01235', EUR: 'R01239' };

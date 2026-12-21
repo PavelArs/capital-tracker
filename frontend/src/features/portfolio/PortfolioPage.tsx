@@ -298,14 +298,7 @@ function GroupHeadText({ head, currency }: { head: GroupHead; currency: Accounti
 }
 
 export type SortKey =
-  | 'name'
-  | 'amount'
-  | 'price'
-  | 'value'
-  | 'allocation'
-  | 'avgBuy'
-  | 'pnl'
-  | 'change';
+  'name' | 'amount' | 'price' | 'value' | 'allocation' | 'avgBuy' | 'pnl' | 'change';
 export type SortDirection = 'desc' | 'asc';
 export type AssetSort = { key: SortKey; direction: SortDirection };
 
