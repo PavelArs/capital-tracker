@@ -523,9 +523,7 @@ describe('GOAL-CHART cursor, scale and width', () => {
     expect(attrs(chart, 'g > circle.goal-chart__dot', ['cx', 'cy', 'r'])).toEqual([
       '252.0666666666667 212.496 5',
     ]);
-    expect(screen.getByRole('status').getAttribute('style')).toBe(
-      'left: 266.0666666666667px; top: 160px;',
-    );
+    expect(screen.getByRole('status').getAttribute('style')).toBe('left: 266.067px; top: 160px;');
     // Near the right edge the tip opens to the left of its point.
     fireEvent.keyDown(chart, { key: 'End' });
     expect(screen.getByRole('status').getAttribute('style')).toBe('left: 512px; top: 160px;');

@@ -235,9 +235,7 @@ describe('ASSET-CHART cursor, drawing and width', () => {
     expect(attrs('g > circle', ['class', 'cx', 'cy', 'r'])).toEqual([
       'dashboard-chart__dot 553 135.33333333333331 5',
     ]);
-    expect(screen.getByRole('status').getAttribute('style')).toBe(
-      'left: 567px; top: 95.33333333333331px;',
-    );
+    expect(screen.getByRole('status').getAttribute('style')).toBe('left: 567px; top: 95.3333px;');
     // Near the right edge the tip opens to the left of its point.
     fireEvent.keyDown(chart, { key: 'End' });
     expect(screen.getByRole('status').getAttribute('style')).toBe('left: 522px; top: 22px;');

@@ -175,9 +175,7 @@ describe('INFL-DEPOSIT-CHART cursor, drawing and width', () => {
     expect(attrs(chart, 'g > circle', ['class', 'cx', 'cy', 'r'])).toEqual([
       'dashboard-chart__dot 585.7218543046357 62.599999999999994 5',
     ]);
-    expect(screen.getByRole('status').getAttribute('style')).toBe(
-      'left: 599.7218543046357px; top: 22.599999999999994px;',
-    );
+    expect(screen.getByRole('status').getAttribute('style')).toBe('left: 599.722px; top: 22.6px;');
     // Near the right edge the tip opens to the left of its point.
     fireEvent.keyDown(chart, { key: 'End' });
     expect(screen.getByRole('status').getAttribute('style')).toBe('left: 522px; top: 21.5px;');
