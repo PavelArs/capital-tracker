@@ -1,8 +1,10 @@
 version: 2
 updates:
-  # One pnpm workspace: the root lockfile covers backend/ and frontend/.
+  # One pnpm workspace: the root entry updates backend/ and frontend/ together with the root
+  # lockfile. Entries for /backend and /frontend only repeat its major updates without the
+  # lockfile (#489-#493), and those fail `pnpm install --frozen-lockfile`.
   - package-ecosystem: npm
-    directories: [/, /backend, /frontend]
+    directory: /
     schedule:
       interval: weekly
       day: monday
@@ -15,6 +17,12 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # Nest CLI and ts-jest need the TypeScript compiler API, which TypeScript 7.1 does not
+      # expose yet (#487), so the backend stays on TypeScript 6 while the frontend is on 7.
+      # Dependabot sees one typescript across the workspace and would move both packages
+      # together, so update TypeScript by hand in each package until both can be on 7.
+      - dependency-name: typescript
 
   - package-ecosystem: github-actions
     directory: /
