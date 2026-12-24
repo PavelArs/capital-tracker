@@ -156,14 +156,7 @@ export function usdTotal(entry: TransactionEntry): number | null {
 }
 
 export type EntryProblem =
-  | 'instrument'
-  | 'amount'
-  | 'date'
-  | 'time'
-  | 'total'
-  | 'rate'
-  | 'fee'
-  | 'comment';
+  'instrument' | 'amount' | 'date' | 'time' | 'total' | 'rate' | 'fee' | 'comment';
 
 export function problems(
   entry: TransactionEntry,

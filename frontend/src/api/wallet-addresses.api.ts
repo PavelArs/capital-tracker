@@ -198,8 +198,7 @@ export interface NewWalletAccount {
 
 /** The address joins `accountId`, or a wallet made with it (`newAccount`), or none. */
 type Destination =
-  | { accountId?: string; newAccount?: never }
-  | { accountId?: never; newAccount: NewWalletAccount };
+  { accountId?: string; newAccount?: never } | { accountId?: never; newAccount: NewWalletAccount };
 
 export type NewWalletAddress = (
   | { network: Exclude<Network, 'bybit'>; address: string; label?: string }

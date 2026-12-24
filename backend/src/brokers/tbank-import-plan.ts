@@ -17,14 +17,7 @@ export const ACCOUNT_TRADE_LIMIT = 1000;
 const COMBINE_ABOVE = 900;
 
 export type PlanAction =
-  | 'buy'
-  | 'sell'
-  | 'deposit'
-  | 'withdrawal'
-  | 'income'
-  | 'return'
-  | 'fee'
-  | 'tax';
+  'buy' | 'sell' | 'deposit' | 'withdrawal' | 'income' | 'return' | 'fee' | 'tax';
 
 /** One journal entry the import would write. */
 export interface PlanEntry {

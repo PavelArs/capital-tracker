@@ -3,7 +3,7 @@ FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b98
 WORKDIR /app
 
 # Node 25+ no longer bundles Corepack; install the pinned pnpm from the registry.
-RUN npm install --global pnpm@12.9.1
+RUN npm install --global pnpm@12.10.1
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY backend/package.json ./backend/package.json

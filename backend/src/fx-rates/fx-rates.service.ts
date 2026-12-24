@@ -22,8 +22,7 @@ import {
 } from './fx-conversion';
 
 export type FxCollectionResult =
-  | { outcome: 'collected'; stored: number }
-  | { outcome: 'busy' | 'disabled' | 'not_due' };
+  { outcome: 'collected'; stored: number } | { outcome: 'busy' | 'disabled' | 'not_due' };
 
 // Rates from the start of Bitcoin on: carry-in lots and other operations may be older than the
 // chart history (1 January 2025) and still need the rate of their own date.
