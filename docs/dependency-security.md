@@ -1,5 +1,19 @@
 # Production dependency security record
 
+## pnpm 12.10.1 — 2026-12-24
+
+`pnpm audit:production` failed on 2026-12-24 for every tree that pins pnpm 12.9.1, `main`
+(cbef21f) included; first seen in #494's PR CI run
+[51585900177](https://github.com/PavelArs/capital-tracker/actions/runs/51585900177):
+[GHSA-jg5c-8mvg-5wph](https://github.com/advisories/GHSA-jg5c-8mvg-5wph), critical, "pnpm v12
+global-virtual-store escape: dependency manifest version path traversal writes files outside
+the store", vulnerable `>=12.0.0 <12.10.0`, path `packageManagerDependencies>pnpm`. The
+advisory concerns the package manager pinned in `packageManager`, not a runtime dependency;
+the release images remove pnpm from the runtime stage. The pin moved from 12.9.1 to 12.10.1,
+the last patch of the first fixed minor (12.10.0), in `package.json`, the lockfile's
+`packageManagerDependencies`, both Dockerfiles' build stages and the DEP-001 gate. After the
+change `pnpm audit --prod --audit-level high` reports no known vulnerabilities.
+
 ## Development-only Dependabot alerts — 2026-12-20
 
 `pnpm audit --prod` on `main` (bc8f6e0) reported no known vulnerabilities, but the
@@ -271,7 +285,7 @@ for actual RED/GREEN evidence and image identities.
 The passed severity threshold is not a zero-vulnerability audit or a production
 security-readiness claim.
 
-Use Node 26.12.1 and pnpm 12.9.1:
+Use Node 26.12.1 and pnpm 12.10.1:
 
 ```sh
 pnpm install --frozen-lockfile

@@ -39,7 +39,7 @@ stay in the database and leave with the JSON backup.
 ### Prerequisites
 
 - Node.js 26.12.1 (`nvm use`, see `.nvmrc`)
-- pnpm 12.9.1: `npm install -g pnpm@12.9.1` (Node 26 ships without corepack, so `corepack enable` fails)
+- pnpm 12.10.1: `npm install -g pnpm@12.10.1` (Node 26 ships without corepack, so `corepack enable` fails)
 - Docker and Docker Compose
 - PostgreSQL (or use Docker)
 
