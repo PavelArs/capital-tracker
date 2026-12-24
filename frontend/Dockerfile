@@ -1,4 +1,4 @@
-FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS builder
+FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS builder
 
 WORKDIR /app
 
@@ -17,7 +17,7 @@ ENV VITE_API_URL=$VITE_API_URL
 
 RUN pnpm --dir frontend build
 
-FROM nginx:1.31.10-alpine-slim@sha256:c293b28729906d97fa5302fce3bd79bd27a3ea9a5d9604e21c6ff0ebf14549fc AS release
+FROM nginx:1.31.11-alpine-slim@sha256:16e1ee2677b0d3bd86f318c5d92e53e77fd84ee60a51313f712b805367059865 AS release
 
 # Keep the floors for CVE-2026-103111 (pcre2 10.49-r0) so that no older base can bring the
 # vulnerable package back. The 1.31.10 base (Alpine 3.24.4) ships busybox 1.37.0-r31
