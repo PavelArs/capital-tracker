@@ -117,8 +117,7 @@ export function journalEntries(
 }
 
 type Priced =
-  | NonNullable<ReturnType<typeof derivePaidAmounts>>
-  | { grossUsd: string; feeUsd: string };
+  NonNullable<ReturnType<typeof derivePaidAmounts>> | { grossUsd: string; feeUsd: string };
 
 /**
  * USD amounts as entered by hand: given in USD, else derived from the amounts as paid; or why

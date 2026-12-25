@@ -13,8 +13,7 @@ export interface Quote {
   source: ProviderSource | 'bybit';
 }
 export type QuoteResult =
-  | { ok: true; quotes: Quote[]; missing: string[] }
-  | { ok: false; reason: PriceFailure };
+  { ok: true; quotes: Quote[]; missing: string[] } | { ok: false; reason: PriceFailure };
 export type HistoryResult = { ok: true; quotes: Quote[] } | { ok: false; reason: PriceFailure };
 export interface PriceProvider {
   readonly source: ProviderSource;

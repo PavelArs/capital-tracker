@@ -19,8 +19,7 @@ export const CONVERT_PAGE = 100;
 /** Why Bybit gave nothing: the provider's own trouble, or a key it no longer accepts. */
 export type BybitFailure = ProviderFailure | 'key_rejected';
 export type BybitResult<T> =
-  | { ok: true; value: T }
-  | { ok: false; reason: BybitFailure; detail: string | null };
+  { ok: true; value: T } | { ok: false; reason: BybitFailure; detail: string | null };
 
 export interface BybitCredentials {
   apiKey: string;

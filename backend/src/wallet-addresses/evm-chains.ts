@@ -5,13 +5,7 @@
 
 /** The networks that share one address format, history reader and token model. */
 export type EvmNetwork =
-  | 'ethereum'
-  | 'base'
-  | 'arbitrum'
-  | 'optimism'
-  | 'polygon'
-  | 'bnb'
-  | 'avalanche';
+  'ethereum' | 'base' | 'arbitrum' | 'optimism' | 'polygon' | 'bnb' | 'avalanche';
 
 /** A stablecoin the chain's wallets follow by ticker. */
 export interface EvmStablecoin {

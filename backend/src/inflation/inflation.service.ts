@@ -45,8 +45,7 @@ const FAILURE_TEXT: Record<InflationFailure, string> = {
 };
 
 export type InflationCollectionResult =
-  | { outcome: 'collected'; stored: number }
-  | { outcome: 'busy' | 'disabled' | 'not_due' };
+  { outcome: 'collected'; stored: number } | { outcome: 'busy' | 'disabled' | 'not_due' };
 
 interface MonthRow {
   month: string;

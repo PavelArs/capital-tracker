@@ -40,14 +40,7 @@ export const NEW_ACCOUNT = 'new';
 export const MAX_ACCOUNT_NAME = 120;
 
 export type AssetProblem =
-  | 'name'
-  | 'ticker'
-  | 'amount'
-  | 'value'
-  | 'account'
-  | 'account-name'
-  | 'notes'
-  | 'no-accounts';
+  'name' | 'ticker' | 'amount' | 'value' | 'account' | 'account-name' | 'notes' | 'no-accounts';
 
 /** Cryptocurrency may start empty and get its purchases from "Add transaction". */
 export const amountRequired = (kind: AssetKind) => kind !== 'crypto';

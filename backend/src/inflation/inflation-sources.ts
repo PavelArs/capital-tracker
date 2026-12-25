@@ -13,8 +13,7 @@ export interface MonthlyChange {
   percent: string;
 }
 export type InflationResult =
-  | { ok: true; changes: MonthlyChange[] }
-  | { ok: false; reason: InflationFailure; detail?: string };
+  { ok: true; changes: MonthlyChange[] } | { ok: false; reason: InflationFailure; detail?: string };
 
 /** The official source of each currency's inflation. */
 export const OFFICIAL_SOURCES: Partial<Record<AccountingCurrency, InflationProvider>> = {
